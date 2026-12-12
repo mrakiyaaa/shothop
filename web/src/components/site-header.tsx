@@ -16,7 +16,7 @@ export function SiteHeader() {
           href="/"
           className="flex items-center gap-2 rounded-md text-lg font-semibold focus-visible:ring-3 focus-visible:ring-ring/60 focus-visible:outline-none"
         >
-          <Image src="/icon.svg" alt="" width={28} height={28} unoptimized priority />
+          <Image src="/icon.svg" alt="" width={28} height={28} unoptimized loading="eager" />
           {brand.name}
         </Link>
         <nav aria-label="Main">
