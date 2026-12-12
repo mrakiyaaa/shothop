@@ -1,5 +1,5 @@
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -78,6 +78,11 @@ function QrTab({ active, pairing }: { active: boolean; pairing: PairingStatus | 
   const [round, setRound] = useState(0);
   const [qr, setQr] = useState<{ round: number; value: QrPairing } | null>(null);
   const [failure, setFailure] = useState<{ round: number; message: string } | null>(null);
+  const activeRef = useRef(active);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
@@ -85,6 +90,8 @@ function QrTab({ active, pairing }: { active: boolean; pairing: PairingStatus | 
     startQrPairing()
       .then((value) => {
         if (current) setQr({ round, value });
+        // Closed before the code arrived: stop the pairing it started.
+        else if (!activeRef.current) void cancelPairing().catch(() => undefined);
       })
       .catch((e: unknown) => {
         if (current) setFailure({ round, message: errorMessage(e) });

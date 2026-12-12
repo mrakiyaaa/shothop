@@ -55,6 +55,21 @@ pub enum WifiError {
     Message(String),
 }
 
+impl WifiError {
+    /// A short name for logs. Logs never get the message itself, which can
+    /// hold a phone's serial or address.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            WifiError::Adb(_) => "adb failed",
+            WifiError::QrTimeout => "QR code not scanned in time",
+            WifiError::WrongCode => "wrong pairing code",
+            WifiError::NoConnectService => "connection port not found",
+            WifiError::Cancelled => "cancelled",
+            WifiError::Message(_) => "connection failed",
+        }
+    }
+}
+
 impl From<AdbError> for WifiError {
     fn from(e: AdbError) -> Self {
         WifiError::Adb(e.to_string())
@@ -161,3 +176,27 @@ impl WifiAdb for Adb {
 
 #[cfg(test)]
 pub(crate) mod fake;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_serialize_as_messages_and_log_without_details() {
+        let e = WifiError::Message("Couldn't connect to 192.168.1.20:5555 (R5CT1)".into());
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            "Couldn't connect to 192.168.1.20:5555 (R5CT1)"
+        );
+        for e in [
+            e,
+            WifiError::Adb("error: device 'R5CT1' not found".into()),
+            WifiError::WrongCode,
+            WifiError::QrTimeout,
+            WifiError::NoConnectService,
+            WifiError::Cancelled,
+        ] {
+            assert!(!e.kind().contains("R5CT1") && !e.kind().contains("192.168"));
+        }
+    }
+}

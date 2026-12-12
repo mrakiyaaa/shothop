@@ -200,8 +200,10 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
         timing: Timing,
         listener: impl Fn(&WifiStatus) + Send + Sync + 'static,
     ) -> Self {
-        let settings = store.load().unwrap_or_else(|e| {
-            log::warn!("couldn't read the saved Wi-Fi phones, starting without them: {e}");
+        // Store errors can name the settings file, whose path holds the
+        // Windows user name, so the details stay out of the log.
+        let settings = store.load().unwrap_or_else(|_| {
+            log::warn!("couldn't read the saved Wi-Fi phones, starting without them");
             WifiSettings::default()
         });
         let session = match settings.mode {
@@ -258,8 +260,8 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
     }
 
     fn persist(&self, settings: &WifiSettings) {
-        if let Err(e) = self.store.save(settings) {
-            log::warn!("couldn't save the Wi-Fi phones: {e}");
+        if self.store.save(settings).is_err() {
+            log::warn!("couldn't save the Wi-Fi phones");
         }
     }
 
@@ -491,7 +493,7 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
             }
             Err(WifiError::Cancelled) => Err(WifiError::Cancelled),
             Err(e) => {
-                log::warn!("Wi-Fi setup failed: {e}");
+                log::warn!("Wi-Fi setup failed: {}", e.kind());
                 self.set_pairing(generation, PairingState::Failed, e.to_string());
                 Err(e)
             }
@@ -506,6 +508,9 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
         let payload = creds.payload();
         let svg = qr_svg(&payload).map_err(WifiError::Message)?;
         let (generation, cancel) = self.new_pairing();
+        // Shown before the command returns, so the dialog never shows the last pairing's result.
+        let (state, message) = step_status(Step::WaitingForScan);
+        self.set_pairing(generation, state, message.to_owned());
         let me = self.clone();
         tokio::spawn(async move {
             let result = {
@@ -691,7 +696,7 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
         self.view.set_reconnecting(None);
         self.view.set_preferred_transport(Transport::Usb);
         if let Err(e) = self.adb.disconnect(None).await {
-            log::warn!("couldn't end the Wi-Fi connections: {e}");
+            log::warn!("couldn't end the Wi-Fi connections: {}", e.kind());
         }
         // Phones the cable-once setup switched to Wi-Fi mode stop listening on the network.
         let devices = self.view.devices();
@@ -762,7 +767,7 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
         }
         let _check = self.check_lock.lock().await;
         if let Err(e) = self.adb.disconnect(None).await {
-            log::warn!("couldn't end the Wi-Fi connections: {e}");
+            log::warn!("couldn't end the Wi-Fi connections: {}", e.kind());
         }
     }
 }

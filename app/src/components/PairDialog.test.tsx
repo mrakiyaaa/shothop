@@ -104,6 +104,22 @@ describe("PairDialog", () => {
     expect(calls("cancel_pairing")).toHaveLength(1);
   });
 
+  it("closing before the code arrives stops that pairing", async () => {
+    let resolve: (v: unknown) => void = () => undefined;
+    answer({
+      start_qr_pairing: () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    });
+    const view = dialog();
+    view.rerender(
+      <PairDialog open={false} onOpenChange={view.onOpenChange} pairing={null} usbPhone={null} />,
+    );
+    await act(async () => resolve(qr));
+    await waitFor(() => expect(calls("cancel_pairing")).toHaveLength(1));
+  });
+
   it("pairing code: pairs and connects", async () => {
     let finish: (v: unknown) => void = () => undefined;
     answer({

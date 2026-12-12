@@ -254,6 +254,8 @@ async fn qr_pairing_runs_in_the_background() {
     let h = harness();
     h.net.add_phone("R5CT1", "SM S918B", "192.168.1.20");
     let qr = h.wifi.start_qr_pairing().unwrap();
+    // Already waiting when the command returns.
+    assert_eq!(h.wifi.status().pairing.state, PairingState::WaitingForScan);
     assert!(qr.payload.starts_with("WIFI:T:ADB;S:shothop-"));
     assert!(qr.svg.contains("<svg"));
     tokio::time::sleep(Duration::from_millis(10)).await;
