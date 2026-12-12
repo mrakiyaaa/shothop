@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+coverage/
+app/src-tauri/target/
+app/src-tauri/gen/schemas/
+site/.astro/
+
+# Bundled adb (downloaded by scripts/fetch-adb.ps1, never committed)
+app/src-tauri/binaries/*
+!app/src-tauri/binaries/.gitkeep
+
+# Secrets: env files, signing certificates, updater keys
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editors and OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code personal settings (shared settings in .claude/ stay committed)
+.claude/settings.local.json
