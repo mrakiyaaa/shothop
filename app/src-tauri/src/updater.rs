@@ -33,6 +33,10 @@ pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 /// a banner put off with "Later" comes back within this time once 24 hours
 /// have passed.
 pub const CLOCK_TICK: Duration = Duration::from_secs(15 * 60);
+/// Longest wait for `latest.json`; a hung check would block downloads.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest time for downloading the installer (about 7 MB).
+pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Where the release page for a version is.
 pub const RELEASES_URL: &str = "https://github.com/mrakiyaaa/shothop/releases/tag/v";
 /// Store file for what the user chose about updates.
@@ -571,9 +575,10 @@ impl<S: UpdateSource> UpdateManager<S> {
     /// checks its signature. Installs nothing: when it works the state is
     /// `Ready`, waiting for "Restart now".
     pub async fn download(&self) -> UpdateStatus {
-        let Ok(_busy) = self.busy.try_lock() else {
-            return self.status();
-        };
+        // Waits for a check that's running (an automatic one may have just
+        // started), so the click isn't lost; a second click while
+        // downloading finds the state changed and does nothing.
+        let _busy = self.busy.lock().await;
         let (update, pending) = {
             let mut inner = self.lock();
             let update = match &inner.state {
@@ -735,9 +740,16 @@ impl<R: tauri::Runtime> UpdateSource for TauriUpdates<R> {
 
     async fn check(&self) -> Result<Option<(UpdateInfo, Self::Pending)>, UpdateError> {
         use tauri_plugin_updater::UpdaterExt;
-        let updater = self.app.updater().map_err(|e| plugin_error(&e))?;
+        let updater = self
+            .app
+            .updater_builder()
+            .timeout(CHECK_TIMEOUT)
+            .build()
+            .map_err(|e| plugin_error(&e))?;
         let found = updater.check().await.map_err(|e| plugin_error(&e))?;
-        Ok(found.map(|update| {
+        Ok(found.map(|mut update| {
+            // The timeout covers a whole request: give the download longer.
+            update.timeout = Some(DOWNLOAD_TIMEOUT);
             let info = UpdateInfo::new(update.version.clone(), update.body.clone());
             (info, update)
         }))
@@ -793,6 +805,8 @@ mod tests {
         install: Mutex<Option<Result<(), UpdateError>>>,
         installed: Mutex<Vec<(String, Vec<u8>)>>,
         check_calls: AtomicUsize,
+        /// How long each check takes (tokio time).
+        check_delay: Mutex<Duration>,
     }
 
     impl UpdateSource for Arc<Fake> {
@@ -800,6 +814,10 @@ mod tests {
 
         async fn check(&self) -> Result<Option<(UpdateInfo, String)>, UpdateError> {
             self.check_calls.fetch_add(1, Ordering::SeqCst);
+            let delay = *self.check_delay.lock().unwrap();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             let mut checks = self.checks.lock().unwrap();
             let next = if checks.is_empty() {
                 Ok(None)
@@ -1087,6 +1105,22 @@ mod tests {
             UpdateState::Ready { .. }
         ));
         assert_eq!(h.m.restart(async {}).await, InstallOutcome::Started);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn update_now_during_an_automatic_check_waits_for_it() {
+        let fake = fake_with(vec![found("0.2.0"), found("0.2.0")]);
+        let h = harness(&fake);
+        h.m.check(false).await;
+        *fake.check_delay.lock().unwrap() = Duration::from_secs(5);
+        let (_, status) = tokio::join!(h.m.check(false), async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            h.m.download().await
+        });
+        assert!(
+            matches!(status.state, UpdateState::Ready { .. }),
+            "{status:?}"
+        );
     }
 
     #[tokio::test]

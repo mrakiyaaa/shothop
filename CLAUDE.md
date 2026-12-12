@@ -11,7 +11,7 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/` | Tauri 2 desktop app: React + TypeScript + Vite UI |
 | `app/src/lib/api.ts` | Typed wrappers for every Tauri command (the UI's only door to Rust) |
 | `app/src/components/` | React components; `components/ui/` holds shadcn/ui components (add more with `pnpm dlx shadcn@latest add <name>` from `app/`) |
-| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen), `useWifiReminder`, `useLogExport` |
+| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen), `useWifiReminder`, `useLogExport`, `useUpdates` (update banner and Settings > About) |
 | `app/src/lib/wizard.ts` | First-run wizard state machine (pure reducer; `SetupWizard` renders it). Phone steps per brand in `lib/phoneGuides.ts`, troubleshooting topics in `lib/troubleshooting.ts` |
 | `app/src/assets/wizard/` | Wizard pictures (placeholders until real phone screenshots replace them; see its README) |
 | `app/scripts/screens.mjs` | Renders every screen into `docs/screens/` (`pnpm --filter app screens`; Vite + system Edge via `playwright-core`, fake Tauri core) |
@@ -25,7 +25,7 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src-tauri/src/privacy.rs` | `Redactor`: replaces the user name, home folder, computer name and inline images in log lines and exports |
 | `app/src-tauri/src/support.rs` | Export logs: zip with the logs and `about.txt` (app, Windows, adb versions) |
 | `app/src-tauri/src/reminder.rs` | `WifiReminder`: when to remind to turn off Wireless debugging (once per session) |
-| `app/src-tauri/src/updater.rs` | Updates (FR-21): `UpdateManager` over an `UpdateSource` trait (`TauriUpdates` = `tauri-plugin-updater`), checks on start and daily, installs only after the user agrees, stops adb first |
+| `app/src-tauri/src/updater.rs` | Updates (FR-21): `UpdateManager` over an `UpdateSource` trait (`TauriUpdates` = `tauri-plugin-updater`): checks on start and every 6 hours, Update now (download + signature check) then Restart now (stops adb, runs the installer), Later (24 h) and Skip this version kept in `updates.json`, one notification per version, `[critical]` notes, pre-releases ignored |
 | `app/src-tauri/src/notify.rs` | "Screenshot copied" notification with preview (`tauri-winrt-notification`) and the chime (`rodio`), each switchable, one per burst |
 | `app/src-tauri/src/wifi/` | Wi-Fi: `parse.rs` (mdns, pair, connect, `ip` output), `qr.rs` (QR credentials + SVG), `flows.rs` (QR pairing, pairing code, cable once, reconnect over a `WifiAdb` trait), `saved.rs` (saved phones + mode), `manager.rs` (`WifiManager`: pairing, auto-reconnect, mode switch), `app.rs` (`tauri-plugin-store` + `DeviceView` glue), `fake.rs` (fake phone network for tests) |
 | `app/src-tauri/src/bin/fake-adb.rs` | Dev-only stand-in for `adb.exe` (one simulated USB phone) used by `scripts/perf-idle.ps1`; `--features dev-cli` |
@@ -58,6 +58,7 @@ pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `site`.
 | Check / set the app version (source: `tauri.conf.json`) | `pnpm version:check` / `pnpm version:set 1.2.3` |
 | Regenerate icons from `icons/icon.svg` | `pnpm --filter app icons` |
 | Render screens into `docs/screens/` | `pnpm --filter app screens` |
+| Updater integration test (local server, throwaway key, debug build; quit ShotHop first, rebuild after) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1 [-SkipBuild]` |
 | Device end-to-end test (phone attached; exits 0 with a message if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 [-Iterations 20] [-Reconnect] [-Release] [-Serial S]` |
 | Wi-Fi device test (USB phone on the PC's Wi-Fi; exits 0 if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-wifi.ps1 [-Iterations 3] [-ReconnectLimit 10]` |
 
@@ -75,7 +76,7 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 - The app is a tray app: closing the window hides it, Quit is in the tray menu, `--minimized` starts it hidden (the start-with-Windows entry). Tray updates go through `AppTray::update`, which posts to the main thread; never call tray or menu methods from core threads directly.
 - The webview has a strict CSP (`img-src 'self' data:`): images reach the UI as `data:` URLs from Rust, never as file paths.
 - Logs never contain screenshots, file contents, user names or local paths. Use `log::info!`/`warn!` (they go to `shothop.log`); every line also passes through `privacy::Redactor`, but don't rely on it: log error kinds, not error text. The webview has no `log:` permission.
-- Updates: the version lives in `tauri.conf.json` only (`pnpm version:set`). The updater is driven from Rust; the webview has no `updater:` permission. Only the public key is in the repo; the private key lives in `%USERPROFILE%\.shothop-keys\` and the `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` secrets. Releases are drafts; never publish one.
+- Updates: the version lives in `tauri.conf.json` only (`pnpm version:set`). The updater is driven from Rust; the webview has no `updater:` permission. The banner (`UpdateBanner`) downloads only on Update now and installs only on Restart now; never restart without the user's click. Only the public key is in the repo; the private key lives in `%USERPROFILE%\.shothop-keys\` and the `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` secrets. Releases are drafts; never publish one.
 - First run: `setupDone` in `settings.json` decides whether the window opens on the setup wizard. With `--minimized` the window stays hidden; the wizard waits for the first time the user opens it.
 
 ## Coding rules
