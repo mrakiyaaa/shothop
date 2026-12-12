@@ -10,8 +10,11 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | --- | --- |
 | `app/` | Tauri 2 desktop app: React + TypeScript + Vite UI |
 | `app/src/lib/api.ts` | Typed wrappers for every Tauri command (the UI's only door to Rust) |
+| `app/src/components/` | React components; `components/ui/` holds shadcn/ui components (add more with `pnpm dlx shadcn@latest add <name>` from `app/`) |
+| `app/src/hooks/` | React hooks, for example `useDeviceStatus` (follows the `device-status` event) |
 | `app/src-tauri/` | Rust core (crate `shothop`, lib `shothop_lib`) |
-| `app/src-tauri/src/adb/` | Everything that runs the bundled adb |
+| `app/src-tauri/src/adb/` | Everything that runs the bundled adb: `client.rs` (`Adb`), `devices.rs` (parser), `manager.rs` (`DeviceManager`) |
+| `app/src-tauri/tests/device.rs` | Real-phone tests, ignored by default: `cargo test --test device -- --ignored` |
 | `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
 | `site/` | Astro landing page |
 | `scripts/` | PowerShell helper scripts |
@@ -40,7 +43,7 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 
 - The **Rust core owns all ADB, file and clipboard work.** The UI never runs processes or touches files.
 - The UI talks to Rust **only through typed Tauri commands and events**. Each command has a typed wrapper in `app/src/lib/api.ts` whose types mirror the Rust structs (`serde(rename_all = "camelCase")`).
-- Every adb call goes through `adb::sidecar` (the bundled sidecar, never a system adb) with a timeout; on timeout the process is killed.
+- Every adb call goes through the `adb::Adb` client (the bundled sidecar in the app, never a system adb) with a timeout; on timeout the process is killed. The app starts the adb server on launch and stops it on exit.
 - Screenshot sources sit behind a **`ScreenshotSource` trait** so an iPhone source can be added in v2.
 - Command errors reach the UI as plain-English strings.
 - Logs never contain screenshots, file contents, user names or local paths.
