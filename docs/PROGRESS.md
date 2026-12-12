@@ -1,6 +1,6 @@
 # ShotHop build progress
 RUN: ACTIVE
-CURRENT: Phase 8
+CURRENT: Phase 7.1
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -13,6 +13,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 5 App shell | DONE | #5 | 2026-12-12 | Gates pass locally and in CI. Tray (status icons, menu), single instance, start with Windows (`--minimized`), settings (`settings.json`), notifications with preview + chime, last-20 grid with copy again, image size 100/75/50%, strict CSP. Idle (simulated phone, release): own CPU 0.05-0.07%, own memory 29-34 MB; WebView2 total ~405 MB working set (docs/benchmarks.md). Device tests not run (no phone). |
 | 6 Wizard, help and safety | DONE | #6 | 2026-12-12 | Gates pass locally and in CI. First-run wizard (state machine; USB/Wi-Fi; Samsung, Huawei, other; test screenshot with paste check; `setupDone` in settings.json, hidden with `--minimized`), Help/troubleshooting, Wireless debugging reminder (banner + notification, once per session), rotating logs (`tauri-plugin-log`, scrubbed by `privacy::Redactor`), Export logs zip. Wizard pictures are placeholders. Device tests not run (no phone). |
 | 7 Packaging and release | DONE | #7 | 2026-12-12 | Gates pass locally and in CI. Version 0.1.0-beta.1 (one source: `tauri.conf.json`, `pnpm version:set`); new icon from `icons/icon.svg`. NSIS per-user installer + portable zip; updater (`tauri-plugin-updater`, Rust-driven, checks at start + daily, asks first, stops adb before installing, `requireSignedVersion`). Release run 49014402700 green; draft pre-release `v0.1.0-beta.1` holds installer, `.sig`, portable zip, `latest.json`, `SHA256SUMS.txt` (checksums verified). Silent `/S` install of the draft installer: per user, Start menu shortcut, app ran with bundled adb working (log), silent uninstall kept settings. Local updater test: prompt shown, then Install and restart updated 0.0.1 to 0.1.0-beta.1 with settings kept. Updater key pair: `%USERPROFILE%\.shothop-keys\` (outside the repo; also in secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Code signing skipped (no certificate). |
+| 7.1 Update banner | TODO | | | |
 | 8 Landing page (Next.js) | TODO | | | |
 | 9 Hardening | TODO | | | |
 | 10 v1.0 release candidate | TODO | | | |

@@ -5,7 +5,7 @@ This file is the single source of instructions for building ShotHop from the Pha
 - Product: **ShotHop**, a Windows tray app that copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi.
 - Owner: Akila Lakshitha (personal open-source project). App identifier: `com.lakshitha.shothop`.
 - Repo layout: `app/` (Tauri 2 + React + TypeScript), `web/` (Next.js landing page, deployed on Vercel), `docs/`, `scripts/`.
-- Plan change (after Phase 7): the landing page moved from Astro in `site/` (GitHub Pages) to **Next.js in `web/` (Vercel)**. Phase 8 removes `site/` and builds `web/`. Phases 1–7 are unchanged.
+- Plan change (after Phase 7): **Phase 7.1 adds an in-app update banner**, and the landing page moved from Astro in `site/` (GitHub Pages) to **Next.js in `web/` (Vercel)**. Phase 8 removes `site/` and builds `web/`. Phases 1–7 are unchanged.
 
 ---
 
@@ -62,7 +62,7 @@ If auto mode isn't available on your plan, change `defaultMode` to `"acceptEdits
 **Recommended: one fresh Claude Code session per phase.** This keeps each phase's context clean. Run in PowerShell from the repo root:
 
 ```powershell
-foreach ($n in 1..10) {
+foreach ($n in @("1","2","3","4","5","6","7","7.1","8","9","10")) {
   claude -p "Read docs/AGENT_RUNBOOK.md. Follow Part B, then run Part C for Phase $n only. Do not ask me anything. Stop when Phase $n is merged into master and docs/PROGRESS.md is updated." --permission-mode auto
   if ($LASTEXITCODE -ne 0) { Write-Host "Phase $n exited with an error"; break }
   if (Select-String -Path docs/PROGRESS.md -Pattern "RUN: STOPPED" -Quiet) { Write-Host "Agent stopped the run. See docs/PROGRESS.md"; break }
@@ -382,6 +382,32 @@ Each phase below lists its goal, what to build, the tests to write and its "Done
 
 ---
 
+### Phase 7.1: Update banner (FR-21)
+
+Goal: when a new version is published on GitHub Releases, every installed copy of ShotHop shows a clear banner so the user can update in one click. Shipping an update must be as simple as publishing a release.
+
+**Step 1: check what Phase 7 already built.** Read the updater code and UI from Phase 7 and compare it with the list below. If a requirement is already met and tested, keep it and don't rebuild it. Build only what's missing, and record what was already there in the PR body. Add a row "7.1 Update banner" to `docs/PROGRESS.md`.
+
+**Build**
+- **Checks:** on app start, then every 6 hours while running, plus a "Check for updates" button in Settings > About and in the tray menu. Uses `tauri-plugin-updater` and the `latest.json` from Phase 7. Network errors fail quietly (logged, no banner), and the manual check shows "You're up to date" or the error.
+- **Banner** at the top of the main window when a newer version exists: "ShotHop 1.2.0 is available" with **Update now**, **What's new** (opens the release notes from `latest.json` in a small dialog) and **Later**.
+- **Tray:** the menu shows "Update available (1.2.0)" while one is waiting. Show one Windows notification per new version, never repeated.
+- **Update now:** download with a progress bar inside the banner, verify the signature (the updater does this), then show "Restart to finish updating" with a **Restart now** button. Never restart without the user's click.
+- **Later:** hides the banner for 24 hours, or until a newer version appears. **Skip this version** (in the What's new dialog) hides it until the next version.
+- **Critical updates:** if the release notes contain the marker `[critical]`, the banner can't be dismissed with Later for the rest of the session, and it explains why in one line taken from the notes.
+- **Errors:** download or install failures show a short message in the banner with **Try again** and a link to the release page for a manual download.
+- **Only real releases count:** draft and pre-release GitHub releases never trigger the banner, so a draft can be reviewed safely first.
+- **`docs/releasing.md`:** add a section "Ship an update in 4 steps": bump the version, tag `vX.Y.Z` on `master`, wait for the draft release, review the notes and click **Publish**. Every running copy sees the banner within 6 hours, or at next start. Note that the update endpoint needs the repo to be public (private repo release files need sign-in), and how to mark a release `[critical]`.
+
+**Tests**
+- Component tests for every banner state: hidden, available, downloading (with progress), ready to restart, error with Try again, critical.
+- Logic tests with fake timers and a mocked updater: start-up check, the 6-hour interval, Later (24 h), Skip this version, one notification per version, critical marker, drafts and pre-releases ignored, network failure stays quiet.
+- Integration test: serve a test `latest.json` and a signed test bundle from a local HTTP server, point a debug build at it, and check that the app finds the update, downloads it and verifies the signature. A bundle with a bad signature must be refused.
+
+**Done when:** all of the above pass, plus the gates and CI.
+
+---
+
 ### Phase 8: Landing page (Next.js in `web/`, deployed on Vercel)
 
 **Step 1: update the runbook and remove the Astro scaffold**
@@ -472,7 +498,7 @@ Use this to write `docs/requirements.md` if it's missing. If it exists, it takes
 | FR-18 | Run in the system tray; optional start with Windows | Must |
 | FR-19 | adb bundled; nothing else to install | Must |
 | FR-20 | First-run wizard for Samsung and Huawei, ending with a test screenshot | Must |
-| FR-21 | Update check via GitHub Releases; install after the user agrees | Should |
+| FR-21 | Update check via GitHub Releases with an in-app update banner; install after the user agrees | Should |
 | FR-22 | Export logs for bug reports | Should |
 | FR-23 | Remind to turn off Wireless debugging; end Wi-Fi sessions on exit | Should |
 
