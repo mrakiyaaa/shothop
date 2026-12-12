@@ -10,7 +10,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 2 Device layer | DONE | #2 | 2026-12-12 | Gates pass locally and in CI. Polls `adb devices -l` every 1.5 s; app starts the adb server on launch and stops it on exit. Tailwind v4 + shadcn/ui set up. Device test not run (no phone). |
 | 3 Screenshot pipeline | DONE | #3 | 2026-12-12 | Gates pass locally and in CI. Simulated (no phone): detection to clipboard median 493 ms, phone save to clipboard median 1,041 ms (release, 1080x2400). Soak: 1,000 simulated shots, 0 missed, 0 duplicates. `shothop-dev` needs `--features dev-cli`. Device tests not run (no phone). |
 | 4 Wi-Fi | DONE | #4 | 2026-12-12 | Gates pass locally and in CI. QR, pairing-code and cable-once flows, saved phones, reconnect every 4 s (15 s after 2 min), USB/Wi-Fi switch; tested against a fake phone network. Baseline now keyed by `ro.serialno` (survives Wi-Fi port changes). `adb mdns check`/`services` work with the bundled adb (docs/device-notes.md). Device tests not run (no phone). |
-| 5 App shell | TODO | | | |
+| 5 App shell | IN PROGRESS | | | |
 | 6 Wizard, help and safety | TODO | | | |
 | 7 Packaging and release | TODO | | | |
 | 8 Landing page | TODO | | | |
@@ -33,6 +33,13 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 4: with a phone on USB and on the same Wi-Fi, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-wifi.ps1 -Iterations 20 -Release`: cable-once setup, screenshots over Wi-Fi (median 3 s or less), drop and reconnect within 10 s, then USB mode restored.
 - Phase 4: turn Wireless debugging off and on again (the port changes) and check ShotHop shows "Reconnecting..." and then reconnects, and copies a screenshot taken in the gap.
 - Phase 4: quit ShotHop while connected over Wi-Fi and start it again: it should reconnect to the last phone on its own; after "USB" in the mode switch it shouldn't.
+- Phase 5: with a phone connected and the full app running (`pnpm dev` or the release build), run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1`; it should still pass. Not run (no phone).
+- Phase 5: re-run `scripts/perf-idle.ps1`-style sampling with a real phone attached (start the release app, leave it idle 2 minutes, sample with `Get-Process`): idle CPU under 2% and memory under 150 MB. Only a simulated phone was measured (docs/benchmarks.md).
+- Phase 5: take a screenshot on the phone and check the Windows notification ("Screenshot copied. Press Ctrl+V to paste.") shows the preview, and the chime plays; turn each off in Settings and check it stops. In builds run from `target\` the notification comes from "Windows PowerShell"; the installed app (Phase 7) should show "ShotHop".
+- Phase 5: tray: check the icon changes (grey waiting, green dot connected, amber paused, red error), left-click opens the window, and every menu item works (Pause/Resume, Switch to Wi-Fi/USB, Pair new phone, Open, Settings, Quit). Closing the window keeps ShotHop in the tray; starting it again focuses the window.
+- Phase 5: turn on Start with Windows, sign out and in: ShotHop starts in the tray without opening the window.
+- Phase 5: set Windows display scaling to 125% and 150% and check the window and tray icon look right; use the whole window with the keyboard only (Tab, Enter, Space, Shift+F10 on a recent screenshot).
+- Phase 5: paste a screenshot copied at 75% and 50% image size into Excel, Word and Teams; check it's smaller and still sharp.
 
 ## Blocked
 - (none)
