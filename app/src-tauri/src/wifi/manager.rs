@@ -340,7 +340,7 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
         for d in devices.iter().filter(mine) {
             let _ = self.adb.disconnect(Some(&d.serial)).await;
         }
-        match flows::reconnect(&self.adb, &session.id, &session.address).await {
+        match flows::reconnect(&self.adb, &session.id, &session.address, &self.stopped).await {
             Ok(connected) => {
                 log::info!("reconnected to the Wi-Fi phone after {attempt} tries");
                 self.view.refresh().await;
@@ -632,7 +632,7 @@ impl<A: WifiAdb, S: SettingsStore, V: DeviceView> WifiManager<A, S, V> {
             PairingState::Connecting,
             format!("Connecting to {name}..."),
         );
-        let result = flows::reconnect(&self.adb, &phone.id, &phone.last_address)
+        let result = flows::reconnect(&self.adb, &phone.id, &phone.last_address, &self.stopped)
             .await
             .map_err(|e| {
                 WifiError::Message(format!(

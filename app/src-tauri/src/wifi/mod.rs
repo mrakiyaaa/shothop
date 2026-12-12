@@ -5,6 +5,7 @@
 //! Every adb call goes through [`WifiAdb`], which [`Adb`] implements; tests
 //! use a fake phone network.
 
+pub mod app;
 pub mod flows;
 pub mod manager;
 pub mod parse;

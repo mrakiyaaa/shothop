@@ -279,11 +279,14 @@ pub async fn cable_setup<A: WifiAdb>(
 
 /// Reconnects to a known phone: its current address from mDNS first (the
 /// port changes when Wireless debugging restarts), then `last_address`.
+/// Stops between adb calls once `cancel` is set.
 pub async fn reconnect<A: WifiAdb>(
     adb: &A,
     phone_id: &str,
     last_address: &str,
+    cancel: &AtomicBool,
 ) -> Result<Connected, WifiError> {
+    check_cancel(cancel)?;
     let mut candidates: Vec<(String, Option<String>)> = Vec::new();
     if let Ok(services) = adb.mdns_services().await {
         for s in services {
@@ -297,6 +300,7 @@ pub async fn reconnect<A: WifiAdb>(
     }
     let mut last = WifiError::Message("no address to try".into());
     for (address, guid) in candidates {
+        check_cancel(cancel)?;
         match adb.connect(&address).await {
             Ok(()) => {
                 return Ok(Connected {
@@ -630,7 +634,7 @@ mod tests {
         let net = FakeNet::new();
         net.add_phone("R5CT1", "SM S918B", "192.168.1.20");
         // Wireless debugging restarted on a new port; the remembered one is stale.
-        let c = reconnect(&net, "R5CT1", "192.168.1.20:39999")
+        let c = reconnect(&net, "R5CT1", "192.168.1.20:39999", &AtomicBool::new(false))
             .await
             .unwrap();
         assert_eq!(c.serial, "192.168.1.20:41235");
@@ -646,12 +650,25 @@ mod tests {
         net.add_usb_phone("R5CT1", "SM S918B", Some("192.168.1.20"));
         net.make_connectable("192.168.1.20:5555", "SM S918B");
         net.fail_mdns(true);
-        let c = reconnect(&net, "R5CT1", "192.168.1.20:5555").await.unwrap();
+        let c = reconnect(&net, "R5CT1", "192.168.1.20:5555", &AtomicBool::new(false))
+            .await
+            .unwrap();
         assert_eq!(c.serial, "192.168.1.20:5555");
-        let err = reconnect(&net, "R5CT1", "192.168.1.99:5555")
+        let err = reconnect(&net, "R5CT1", "192.168.1.99:5555", &AtomicBool::new(false))
             .await
             .unwrap_err();
         assert!(matches!(err, WifiError::Message(_)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_reconnect_runs_no_connect() {
+        let net = FakeNet::new();
+        net.add_phone("R5CT1", "SM S918B", "192.168.1.20");
+        let err = reconnect(&net, "R5CT1", "192.168.1.20:5555", &AtomicBool::new(true))
+            .await
+            .unwrap_err();
+        assert_eq!(err, WifiError::Cancelled);
+        assert!(!net.calls().iter().any(|c| c.starts_with("connect")));
     }
 
     #[tokio::test]
