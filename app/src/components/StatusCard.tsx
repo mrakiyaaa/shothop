@@ -1,4 +1,5 @@
 import { CircleAlert, Smartphone, Usb, Wifi, WifiOff } from "lucide-react";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { type ConnectionState, type DeviceStatus, deviceName, transportLabel } from "@/lib/api";
@@ -29,7 +30,14 @@ function title(status: DeviceStatus): string {
 }
 
 /** The connection status: phone, USB or Wi-Fi, and what to do next. */
-export function StatusCard({ status }: { status: DeviceStatus | null }) {
+export function StatusCard({
+  status,
+  children,
+}: {
+  status: DeviceStatus | null;
+  /** Buttons shown under the message (connect, disconnect). */
+  children?: ReactNode;
+}) {
   const state = status?.state ?? "loading";
   const active = status?.active ?? null;
   const Icon = state === "error" ? CircleAlert : state === "reconnecting" ? WifiOff : Smartphone;
@@ -71,6 +79,7 @@ export function StatusCard({ status }: { status: DeviceStatus | null }) {
           >
             {status ? status.message : "Looking for your phone..."}
           </p>
+          {children && <div className="flex flex-wrap gap-2 pt-1">{children}</div>}
         </div>
       </CardContent>
     </Card>

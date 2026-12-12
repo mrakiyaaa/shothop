@@ -114,4 +114,13 @@ describe("StatusCard", () => {
     expect(screen.getByTestId("transport")).toHaveTextContent("Wi-Fi");
     expect(screen.getByRole("status")).toHaveTextContent("Connected to SM S918B over Wi-Fi.");
   });
+
+  it("shows the buttons it's given under the message", () => {
+    render(
+      <StatusCard status={status()}>
+        <button type="button">Connect to SM S918B</button>
+      </StatusCard>,
+    );
+    expect(screen.getByRole("button", { name: "Connect to SM S918B" })).toBeInTheDocument();
+  });
 });

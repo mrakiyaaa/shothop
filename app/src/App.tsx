@@ -1,11 +1,20 @@
+import { Settings } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ConnectionButton } from "@/components/ConnectionButton";
+import { connectionAction } from "@/lib/connection";
 import { DevicePicker } from "@/components/DevicePicker";
 import { PairDialog } from "@/components/PairDialog";
+import { ScreenshotGrid } from "@/components/ScreenshotGrid";
 import { ScreenshotPanel } from "@/components/ScreenshotPanel";
+import { SettingsScreen } from "@/components/SettingsScreen";
 import { StatusCard } from "@/components/StatusCard";
 import { WifiPanel } from "@/components/WifiPanel";
+import { Button } from "@/components/ui/button";
 import { useDeviceStatus } from "@/hooks/useDeviceStatus";
+import { useHistory } from "@/hooks/useHistory";
 import { usePipelineStatus } from "@/hooks/usePipelineStatus";
+import { useSettings } from "@/hooks/useSettings";
+import { useShellEvents } from "@/hooks/useShellEvents";
 import { useWifiStatus } from "@/hooks/useWifiStatus";
 import {
   type AdbVersion,
@@ -29,7 +38,24 @@ function App() {
   const { status, error, select } = useDeviceStatus();
   const pipeline = usePipelineStatus();
   const wifi = useWifiStatus();
+  const history = useHistory();
+  const settings = useSettings();
+  const [screen, setScreen] = useState<"main" | "settings">("main");
   const [pairOpen, setPairOpen] = useState(false);
+  const [shellError, setShellError] = useState<string | null>(null);
+
+  useShellEvents(
+    (action) => {
+      setShellError(null);
+      if (action === "settings") {
+        setScreen("settings");
+      } else {
+        setScreen("main");
+        if (action === "pair") setPairOpen(true);
+      }
+    },
+    (message) => setShellError(message),
+  );
   /** "mode", a saved phone's id, or null. */
   const [wifiBusy, setWifiBusy] = useState<string | null>(null);
 
@@ -62,16 +88,65 @@ function App() {
     setWifiBusy(null);
   }
 
+  const pairDialog = (
+    <PairDialog
+      open={pairOpen}
+      onOpenChange={setPairOpen}
+      pairing={wifi.status?.pairing ?? null}
+      usbPhone={usbPhone}
+    />
+  );
+
+  if (screen === "settings") {
+    return (
+      <main className="flex min-h-screen flex-col gap-4 p-4">
+        <SettingsScreen
+          view={settings.view}
+          error={settings.error}
+          saving={settings.saving}
+          onSave={(next) => void settings.save(next)}
+          onChooseFolder={() => void settings.chooseFolder()}
+          onBack={() => setScreen("main")}
+        />
+        {pairDialog}
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-screen flex-col gap-4 p-4">
-      <header>
-        <h1 className="text-2xl font-semibold">ShotHop</h1>
-        <p className="text-sm text-muted-foreground">
-          Take a screenshot on your phone. Paste it on your PC.
-        </p>
+      <header className="flex items-start justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-semibold">ShotHop</h1>
+          <p className="text-sm text-muted-foreground">
+            Take a screenshot on your phone. Paste it on your PC.
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Settings"
+          title="Settings"
+          onClick={() => setScreen("settings")}
+        >
+          <Settings aria-hidden />
+        </Button>
       </header>
 
-      <StatusCard status={status} />
+      <StatusCard status={status}>
+        <ConnectionButton
+          action={connectionAction(status, wifi.status)}
+          busy={wifiBusy !== null}
+          onConnect={(id) => void withBusy(id, () => connectSavedPhone(id))}
+          onDisconnect={() => void withBusy("mode", () => setConnectionMode("usb"))}
+        />
+      </StatusCard>
+
+      {shellError && (
+        <p role="alert" className="text-sm text-destructive" data-testid="shell-error">
+          {shellError}
+        </p>
+      )}
 
       <WifiPanel
         status={wifi.status}
@@ -91,12 +166,7 @@ function App() {
         </p>
       )}
 
-      <PairDialog
-        open={pairOpen}
-        onOpenChange={setPairOpen}
-        pairing={wifi.status?.pairing ?? null}
-        usbPhone={usbPhone}
-      />
+      {pairDialog}
 
       {devices.length > 1 && (
         <DevicePicker
@@ -109,6 +179,14 @@ function App() {
       <ScreenshotPanel
         status={pipeline.status}
         onPauseChange={(paused) => void pipeline.setPaused(paused)}
+      />
+
+      <ScreenshotGrid
+        items={history.items}
+        notice={history.notice}
+        error={history.error}
+        onCopy={(item) => void history.copyAgain(item)}
+        onShowInFolder={(item) => void history.showInFolder(item)}
       />
 
       {error && (

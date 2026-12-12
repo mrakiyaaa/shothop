@@ -28,8 +28,19 @@ import {
   setConnectionMode,
   setupWifiWithCable,
   startQrPairing,
+  IMAGE_SCALES,
+  SHELL_ACTION_EVENT,
+  SHELL_ERROR_EVENT,
+  chooseSaveFolder,
+  copyAgain,
+  getHistory,
+  getSettings,
+  onShellAction,
+  onShellError,
+  showInFolder,
+  updateSettings,
 } from "./api";
-import { connected, copied, phone, pipelineStatus } from "@/test/fixtures";
+import { appSettings, connected, copied, phone, pipelineStatus } from "@/test/fixtures";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
@@ -165,5 +176,48 @@ describe("Wi-Fi wrappers", () => {
     const forward = listen.mock.calls[0][1] as (e: { payload: unknown }) => void;
     forward({ payload: { mode: "usb" } });
     expect(handler).toHaveBeenCalledWith({ mode: "usb" });
+  });
+});
+
+describe("app shell wrappers", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    listen.mockReset();
+  });
+
+  it("call the matching Rust commands with their arguments", async () => {
+    invoke.mockResolvedValue(null);
+    const settings = appSettings({ imageScale: 75 });
+    await getHistory();
+    await copyAgain(3);
+    await showInFolder(4);
+    await getSettings();
+    await updateSettings(settings);
+    await chooseSaveFolder();
+    expect(invoke.mock.calls).toEqual([
+      ["get_history"],
+      ["copy_again", { id: 3 }],
+      ["show_in_folder", { id: 4 }],
+      ["get_settings"],
+      ["update_settings", { settings }],
+      ["choose_save_folder"],
+    ]);
+  });
+
+  it.each([
+    [onShellAction, SHELL_ACTION_EVENT, "shell-action", "settings"],
+    [onShellError, SHELL_ERROR_EVENT, "shell-error", "boom"],
+  ] as const)("tray listeners pass payloads through (%#)", async (on, constant, name, payload) => {
+    listen.mockResolvedValue(vi.fn());
+    const handler = vi.fn();
+    await (on as (h: (p: unknown) => void) => Promise<() => void>)(handler);
+    expect(constant).toBe(name);
+    const [, wrapped] = listen.mock.calls[0] as [string, (e: { payload: unknown }) => void];
+    wrapped({ payload });
+    expect(handler).toHaveBeenCalledWith(payload);
+  });
+
+  it("offers the image sizes the core accepts", () => {
+    expect(IMAGE_SCALES).toEqual([100, 75, 50]);
   });
 });
