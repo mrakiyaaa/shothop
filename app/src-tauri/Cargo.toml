@@ -24,6 +24,13 @@ name = "shothop-dev"
 path = "src/bin/shothop-dev.rs"
 required-features = ["dev-cli"]
 
+# Dev-only stand-in for adb.exe (one simulated phone) for the idle
+# performance check, scripts/perf-idle.ps1.
+[[bin]]
+name = "fake-adb"
+path = "src/bin/fake-adb.rs"
+required-features = ["dev-cli"]
+
 [features]
 dev-cli = []
 

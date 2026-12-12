@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "lint": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check .",
     "test": "vitest run",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "screens": "node scripts/screens.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -38,6 +39,7 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.0",
     "jsdom": "^31.2.0",
+    "playwright-core": "^1.66.0",
     "prettier": "^3.10.2",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4.3.5",
