@@ -1,6 +1,7 @@
 //! The system tray icon (FR-18): a status icon, left-click opens the
 //! window, and a menu with the status, Pause/Resume, the USB/Wi-Fi switch,
-//! Pair new phone, Open window, Settings and Quit.
+//! Pair new phone, Open window, Settings, Check for updates ("Update
+//! available (1.2.0)" while one waits) and Quit.
 //!
 //! What the tray shows is worked out by [`tray_view`] from the latest
 //! status events, so it's testable without a tray.
@@ -31,6 +32,8 @@ pub struct TrayInputs {
     /// Copying screenshots has a problem right now.
     pub pipeline_error: bool,
     pub mode: ConnectionMode,
+    /// A newer ShotHop waiting to be installed (not skipped).
+    pub update: Option<String>,
 }
 
 impl Default for TrayInputs {
@@ -40,6 +43,7 @@ impl Default for TrayInputs {
             paused: false,
             pipeline_error: false,
             mode: ConnectionMode::Usb,
+            update: None,
         }
     }
 }
@@ -56,6 +60,8 @@ pub struct TrayView {
     pub mode_label: &'static str,
     /// The mode the switch item changes to.
     pub switch_to: ConnectionMode,
+    /// "Update available (1.2.0)" while one waits, else "Check for updates".
+    pub update_label: String,
 }
 
 /// Windows cuts tray tooltips at 127 characters.
@@ -111,6 +117,10 @@ pub fn tray_view(inputs: &TrayInputs) -> TrayView {
         },
         mode_label,
         switch_to,
+        update_label: match &inputs.update {
+            Some(version) => format!("Update available ({version})"),
+            None => "Check for updates".to_owned(),
+        },
     }
 }
 
@@ -180,6 +190,7 @@ pub mod ids {
     pub const PAIR: &str = "pair";
     pub const OPEN: &str = "open";
     pub const SETTINGS: &str = "settings";
+    pub const UPDATE: &str = "update";
     pub const QUIT: &str = "quit";
 }
 
@@ -271,6 +282,19 @@ mod tests {
         let view = tray_view(&i);
         assert_eq!(view.mode_label, "Switch to USB");
         assert_eq!(view.switch_to, ConnectionMode::Usb);
+    }
+
+    #[test]
+    fn the_update_item_says_when_one_is_waiting() {
+        assert_eq!(
+            tray_view(&TrayInputs::default()).update_label,
+            "Check for updates"
+        );
+        let i = TrayInputs {
+            update: Some("1.2.0".into()),
+            ..TrayInputs::default()
+        };
+        assert_eq!(tray_view(&i).update_label, "Update available (1.2.0)");
     }
 
     #[test]

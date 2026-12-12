@@ -135,16 +135,27 @@ pub fn run() {
                 },
             ));
             let emitter = handle.clone();
-            let updates: commands::AppUpdates = Arc::new(UpdateManager::new(
-                TauriUpdates::new(handle.clone()),
-                handle.package_info().version.to_string(),
-                current.check_updates,
-                move |status| {
-                    if let Err(e) = emitter.emit(UPDATE_STATUS_EVENT, status) {
-                        eprintln!("ShotHop could not send the update status to the window: {e}");
-                    }
-                },
-            ));
+            let announcer = notifier.clone();
+            let updates: commands::AppUpdates = Arc::new(
+                UpdateManager::new(
+                    TauriUpdates::new(handle.clone()),
+                    handle.package_info().version.to_string(),
+                    current.check_updates,
+                    TauriJsonStore::updates(handle.clone()),
+                    move |status| {
+                        if let Err(e) = emitter.emit(UPDATE_STATUS_EVENT, status) {
+                            eprintln!(
+                                "ShotHop could not send the update status to the window: {e}"
+                            );
+                        }
+                        if let Some(tray) = emitter.try_state::<AppTray>() {
+                            let waiting = status.waiting_version().map(str::to_owned);
+                            tray.update(&emitter, |i| i.update = waiting);
+                        }
+                    },
+                )
+                .on_announce(move |update| announcer.update_available(&update.version)),
+            );
             app.manage(updates.clone());
             app.manage(settings);
             app.manage(notifier);
@@ -216,8 +227,10 @@ pub fn run() {
             commands::export_logs,
             commands::get_update_status,
             commands::check_for_updates,
-            commands::install_update,
+            commands::download_update,
+            commands::restart_to_update,
             commands::dismiss_update,
+            commands::skip_update,
             commands::open_release_notes,
         ])
         .build(tauri::generate_context!());

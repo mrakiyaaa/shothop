@@ -391,19 +391,27 @@ pub async fn check_for_updates(updates: State<'_, AppUpdates>) -> Result<UpdateS
     Ok(updates.check(true).await)
 }
 
-/// Downloads and installs the update the user agreed to. ShotHop stops its
-/// adb server first (the installer replaces adb.exe), then the installer
-/// closes ShotHop and opens the new version. Progress arrives as
-/// `update-status` events.
+/// "Update now" or "Try again": downloads the update on offer and checks
+/// its signature. Installs nothing; progress and the result arrive as
+/// `update-status` events (`ready` waits for "Restart now").
 #[tauri::command]
-pub async fn install_update(
+pub async fn download_update(updates: State<'_, AppUpdates>) -> Result<UpdateStatus, String> {
+    let updates = updates.inner().clone();
+    Ok(updates.download().await)
+}
+
+/// "Restart now": installs the downloaded update. ShotHop stops its adb
+/// server first (the installer replaces adb.exe), then the installer closes
+/// ShotHop and opens the new version.
+#[tauri::command]
+pub async fn restart_to_update(
     app: AppHandle,
     updates: State<'_, AppUpdates>,
 ) -> Result<UpdateStatus, String> {
     let updates = updates.inner().clone();
     let handle = app.clone();
     let outcome = updates
-        .install(async move {
+        .restart(async move {
             shell::hide_tray(&handle).await;
             crate::stop_core(handle).await;
         })
@@ -416,10 +424,16 @@ pub async fn install_update(
     Ok(updates.status())
 }
 
-/// "Later": hides the update banner for this version until ShotHop restarts.
+/// "Later": hides the update banner for 24 hours (not for a critical update).
 #[tauri::command]
 pub fn dismiss_update(updates: State<'_, AppUpdates>) -> UpdateStatus {
-    updates.dismiss()
+    updates.later()
+}
+
+/// "Skip this version": no banner for this version; the next one shows.
+#[tauri::command]
+pub fn skip_update(updates: State<'_, AppUpdates>) -> UpdateStatus {
+    updates.skip()
 }
 
 /// Opens the release notes of `version` on GitHub in the browser.
