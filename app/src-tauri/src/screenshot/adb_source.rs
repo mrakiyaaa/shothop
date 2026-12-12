@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::listing::{list_script, parse_list, parse_stat, stat_script};
-use super::{FileInfo, ScreenshotSource, SourceError};
+use super::{FileInfo, Listing, ScreenshotSource, SourceError};
 use crate::adb::Adb;
 
 /// Reads screenshots from an Android phone with `adb shell` and `adb pull`.
@@ -29,7 +29,7 @@ impl AdbSource {
 }
 
 impl ScreenshotSource for AdbSource {
-    async fn list(&self, device: &str, folders: &[String]) -> Result<Vec<String>, SourceError> {
+    async fn list(&self, device: &str, folders: &[String]) -> Result<Listing, SourceError> {
         parse_list(&self.shell(device, &list_script(folders)).await?)
     }
 
@@ -102,12 +102,11 @@ mod tests {
 
     #[tokio::test]
     async fn list_runs_one_shell_call_for_all_folders() {
-        let (src, calls) = source(0, ">/sdcard/A\nx.png\n__SHOTHOP_END__\n", "");
+        let (src, calls) = source(0, "@HW1234\n>/sdcard/A\nx.png\n__SHOTHOP_END__\n", "");
         let folders = vec!["/sdcard/A".to_owned(), "/sdcard/B".to_owned()];
-        assert_eq!(
-            src.list("SER", &folders).await.unwrap(),
-            ["/sdcard/A/x.png"]
-        );
+        let listing = src.list("SER", &folders).await.unwrap();
+        assert_eq!(listing.paths, ["/sdcard/A/x.png"]);
+        assert_eq!(listing.phone_id.as_deref(), Some("HW1234"));
         let calls = calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0][..3], ["-s", "SER", "shell"]);

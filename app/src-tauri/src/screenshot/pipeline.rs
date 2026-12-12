@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::clipboard::ClipboardSink;
 use super::decode::decode_file;
-use super::listing::normalize_folder;
+use super::listing::{normalize_folder, valid_phone_id};
 use super::save::{TEMP_PREFIX, remove_stale_temp_dirs, sanitize_file_name, save_copy};
 use super::{
     DEFAULT_FOLDERS, FileInfo, ScreenshotSource, SourceError, file_name, is_image_path, parent,
@@ -325,17 +325,17 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         self.update_status(|s| s.last_error = None);
     }
 
-    fn mark_seen(&self, serial: &str, path: &str) {
+    fn mark_seen(&self, key: &str, path: &str) {
         let mut state = self.state();
-        let base = state.baselines.entry(serial.to_owned()).or_default();
+        let base = state.baselines.entry(key.to_owned()).or_default();
         base.attempts.remove(path);
         base.seen.insert(path.to_owned());
     }
 
     /// Counts a failed try and returns the total so far.
-    fn add_attempt(&self, serial: &str, path: &str) -> u32 {
+    fn add_attempt(&self, key: &str, path: &str) -> u32 {
         let mut state = self.state();
-        let base = state.baselines.entry(serial.to_owned()).or_default();
+        let base = state.baselines.entry(key.to_owned()).or_default();
         let count = base.attempts.entry(path.to_owned()).or_insert(0);
         *count += 1;
         *count
@@ -357,8 +357,8 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         let serial = device.serial.as_str();
         let folders = self.config().folders();
 
-        let paths = match self.source.list(serial, &folders).await {
-            Ok(paths) => paths,
+        let listing = match self.source.list(serial, &folders).await {
+            Ok(listing) => listing,
             Err(e) => {
                 self.listing_failed(format!("Couldn't check the phone for new screenshots: {e}"));
                 return Vec::new();
@@ -367,7 +367,11 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         let detected_at = Instant::now();
         self.clear_error(ErrorKind::Listing);
 
-        let (watching, new) = self.take_new(serial, &folders, paths);
+        // The baseline follows the phone, not its adb serial, which changes
+        // between USB and Wi-Fi and when Wi-Fi reconnects on a new port.
+        let key = baseline_key(serial, listing.phone_id.as_deref());
+        let key = key.as_str();
+        let (watching, new) = self.take_new(key, &folders, listing.paths);
         if let Some(existing) = watching {
             log::info!("watching a phone's screenshot folders ({existing} files already there)");
             self.emit(PipelineEvent::Watching {
@@ -393,12 +397,12 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 break;
             }
             if self.is_paused() {
-                self.mark_seen(serial, &info.path);
+                self.mark_seen(key, &info.path);
                 continue;
             }
             match self.copy_one(device, &info, detected_at).await {
                 Ok((done, save_error)) => {
-                    self.mark_seen(serial, &info.path);
+                    self.mark_seen(key, &info.path);
                     let clear_file_error = {
                         let mut state = self.state();
                         let clear = state.error_kind == Some(ErrorKind::File);
@@ -421,7 +425,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 }
                 Err(e) => {
                     let name = file_name(&info.path);
-                    let attempts = self.add_attempt(serial, &info.path);
+                    let attempts = self.add_attempt(key, &info.path);
                     let limit = if e.phone {
                         MAX_PULL_ATTEMPTS
                     } else {
@@ -429,7 +433,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                     };
                     let gave_up = attempts >= limit;
                     let message = if gave_up {
-                        self.mark_seen(serial, &info.path);
+                        self.mark_seen(key, &info.path);
                         format!("{} ShotHop gave up on {name}.", e.message)
                     } else {
                         e.message
@@ -451,13 +455,13 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     /// are recorded as seen instead.
     fn take_new(
         &self,
-        serial: &str,
+        key: &str,
         folders: &[String],
         paths: Vec<String>,
     ) -> (Option<usize>, Vec<String>) {
         let paused = self.is_paused();
         let mut state = self.state();
-        let base = state.baselines.entry(serial.to_owned()).or_default();
+        let base = state.baselines.entry(key.to_owned()).or_default();
         let first_look = base.folders.is_empty();
         let fresh: HashSet<&str> = folders
             .iter()
@@ -628,6 +632,23 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     pub async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _tick = self.tick_lock.lock().await;
+    }
+}
+
+/// The key a phone's baseline is kept under: its hardware serial when it
+/// reports a usable one, else the serial inside an mDNS name
+/// (`adb-<serial>-<random>._adb-tls-connect._tcp`), else the adb serial.
+pub fn baseline_key(adb_serial: &str, phone_id: Option<&str>) -> String {
+    let from_mdns = || {
+        adb_serial
+            .contains("._adb")
+            .then(|| crate::adb::devices::serial_in_mdns_name(adb_serial))
+            .flatten()
+            .and_then(valid_phone_id)
+    };
+    match phone_id.and_then(valid_phone_id).or_else(from_mdns) {
+        Some(id) => format!("id:{id}"),
+        None => format!("adb:{adb_serial}"),
     }
 }
 
@@ -888,6 +909,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn baseline_follows_the_phone_when_its_wifi_port_changes() {
+        // Regression: the baseline was keyed by adb serial, so a Wi-Fi
+        // reconnect on a new port (new `ip:port` serial) started a fresh
+        // baseline and lost the screenshots taken during the drop.
+        let h = Harness::new();
+        h.source.set_phone_id(Some("R5CT1234ABC"));
+        h.add(&path(SHOTS, "old.png"), 1);
+        assert!(h.tick("192.168.1.20:41235").await.is_empty());
+
+        // Dropped; two screenshots while away; back on another port.
+        assert!(h.pipeline.tick(None).await.is_empty());
+        h.add(&path(SHOTS, "gap1.png"), 2);
+        h.add(&path(SHOTS, "gap2.png"), 3);
+        assert_eq!(h.tick("192.168.1.20:37011").await, ["gap1.png", "gap2.png"]);
+    }
+
+    #[tokio::test]
+    async fn switching_between_usb_and_wifi_keeps_the_baseline() {
+        let h = Harness::new();
+        h.source.set_phone_id(Some("R5CT1234ABC"));
+        h.add(&path(SHOTS, "old.png"), 1);
+        h.tick("R5CT1234ABC").await;
+        h.add(&path(SHOTS, "new.png"), 2);
+        assert_eq!(h.tick("192.168.1.20:5555").await, ["new.png"]);
+        // Back on USB: nothing is copied twice.
+        assert!(h.tick("R5CT1234ABC").await.is_empty());
+        assert_eq!(h.clipboard_tags(), [tag_pixel(2)]);
+    }
+
+    #[test]
+    fn baseline_keys() {
+        assert_eq!(baseline_key("10.0.0.2:5555", Some("HW1234")), "id:HW1234");
+        assert_eq!(
+            baseline_key("adb-HW1234-AbCdEf._adb-tls-connect._tcp", None),
+            "id:HW1234"
+        );
+        assert_eq!(baseline_key("10.0.0.2:5555", None), "adb:10.0.0.2:5555");
+        // A placeholder serial many phones share isn't an identity.
+        assert_eq!(baseline_key("R5CT1", Some("0123456789ABCDEF")), "adb:R5CT1");
+    }
+
+    #[tokio::test]
     async fn each_phone_has_its_own_baseline() {
         let h = Harness::new();
         h.add(&path(SHOTS, "a.png"), 1);
@@ -965,7 +1028,7 @@ mod tests {
         h.add(&path(SHOTS, "gone.png"), 1);
         let gone = path(SHOTS, "gone.png");
         // Listed, then deleted before the size check.
-        let paths = h.source.list("A", &[SHOTS.to_owned()]).await.unwrap();
+        let paths = h.source.list("A", &[SHOTS.to_owned()]).await.unwrap().paths;
         h.source.remove(&gone);
         let ready = h.pipeline.wait_until_stable("A", paths).await.unwrap();
         assert!(ready.is_empty());
