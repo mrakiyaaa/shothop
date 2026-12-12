@@ -9,7 +9,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 1 Foundation | DONE | #1 | 2026-12-12 | Gates pass locally and in CI (Windows). Dev app shows bundled adb 1.0.41 (Platform-Tools 37.0.3). CI rustc 1.100 uses the new Cargo build-dir layout (test exes in `target/debug/build/<pkg>/<hash>/`). |
 | 2 Device layer | DONE | #2 | 2026-12-12 | Gates pass locally and in CI. Polls `adb devices -l` every 1.5 s; app starts the adb server on launch and stops it on exit. Tailwind v4 + shadcn/ui set up. Device test not run (no phone). |
 | 3 Screenshot pipeline | DONE | #3 | 2026-12-12 | Gates pass locally and in CI. Simulated (no phone): detection to clipboard median 493 ms, phone save to clipboard median 1,041 ms (release, 1080x2400). Soak: 1,000 simulated shots, 0 missed, 0 duplicates. `shothop-dev` needs `--features dev-cli`. Device tests not run (no phone). |
-| 4 Wi-Fi | TODO | | | |
+| 4 Wi-Fi | IN PROGRESS | | | |
 | 5 App shell | TODO | | | |
 | 6 Wizard, help and safety | TODO | | | |
 | 7 Packaging and release | TODO | | | |
@@ -28,6 +28,11 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 3: take real screenshots with the phone's buttons on Samsung (One UI) and Huawei (EMUI/HarmonyOS) and check `pnpm dev` copies each one; confirm their screenshot folders are among the watched ones (`/sdcard/Pictures/Screenshots`, `/sdcard/DCIM/Screenshots`, `/sdcard/Screenshots`).
 - Phase 3: paste a copied screenshot into Excel, Word, Teams and Outlook and check it lands as a picture (the clipboard holds PNG + bitmap formats; checked only with the Windows Forms clipboard API).
 - Phase 3: unplug the phone, take two screenshots, plug it back in and check both are copied (newest last on the clipboard).
+- Phase 4: QR pairing on a real phone (Android 11+): Pair over Wi-Fi > QR code, scan with Wireless debugging > Pair device with QR code; the phone should connect and appear as a saved phone. If nothing happens, check Windows Firewall allows `adb.exe` on the private network (mDNS).
+- Phase 4: pairing-code flow on a real phone: Pair over Wi-Fi > Pairing code with the IP:port and 6-digit code from "Pair device with pairing code"; check it connects, or asks for the port and then connects.
+- Phase 4: with a phone on USB and on the same Wi-Fi, run `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-wifi.ps1 -Iterations 20 -Release`: cable-once setup, screenshots over Wi-Fi (median 3 s or less), drop and reconnect within 10 s, then USB mode restored.
+- Phase 4: turn Wireless debugging off and on again (the port changes) and check ShotHop shows "Reconnecting..." and then reconnects, and copies a screenshot taken in the gap.
+- Phase 4: quit ShotHop while connected over Wi-Fi and start it again: it should reconnect to the last phone on its own; after "USB" in the mode switch it shouldn't.
 
 ## Blocked
 - (none)
