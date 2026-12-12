@@ -1,5 +1,6 @@
 //! The user's settings (save folder, keep copies, sound, notifications,
-//! start with Windows, image size, extra screenshot folders), kept in
+//! start with Windows, image size, extra screenshot folders, the Wireless
+//! debugging reminder, whether the setup wizard was done), kept in
 //! `tauri-plugin-store` as `settings.json`.
 
 use std::path::{Path, PathBuf};
@@ -37,6 +38,11 @@ pub struct AppSettings {
     pub image_scale: u8,
     /// Extra phone folders to watch, as full paths.
     pub custom_folders: Vec<String>,
+    /// Remind the user to turn off Wireless debugging when a Wi-Fi session
+    /// ends ("Don't remind me again" turns it off).
+    pub wifi_reminder: bool,
+    /// The first-run wizard was finished or skipped.
+    pub setup_done: bool,
 }
 
 impl Default for AppSettings {
@@ -49,6 +55,8 @@ impl Default for AppSettings {
             start_with_windows: false,
             image_scale: 100,
             custom_folders: Vec::new(),
+            wifi_reminder: true,
+            setup_done: false,
         }
     }
 }
@@ -249,6 +257,8 @@ mod tests {
         assert!(s.keep_copies && s.sound && s.notifications);
         assert!(!s.start_with_windows);
         assert_eq!(s.image_scale, 100);
+        // The wizard runs on first start; reminders are on.
+        assert!(s.wifi_reminder && !s.setup_done);
         assert_eq!(AppSettings::from_json(None), s);
     }
 
@@ -259,7 +269,8 @@ mod tests {
             json,
             json!({
                 "keepCopies": true, "saveFolder": null, "sound": true, "notifications": true,
-                "startWithWindows": false, "imageScale": 100, "customFolders": []
+                "startWithWindows": false, "imageScale": 100, "customFolders": [],
+                "wifiReminder": true, "setupDone": false
             })
         );
     }
@@ -283,6 +294,10 @@ mod tests {
         assert_eq!(s.image_scale, 100);
         assert_eq!(s.save_folder, None);
         assert_eq!(s.custom_folders, ["/sdcard/Shots"]);
+        // A file from before the wizard: reminders on, the wizard runs once.
+        assert!(s.wifi_reminder && !s.setup_done);
+        let s = AppSettings::from_json(Some(json!({ "setupDone": true, "wifiReminder": false })));
+        assert!(s.setup_done && !s.wifi_reminder);
     }
 
     #[test]
@@ -370,6 +385,8 @@ mod tests {
             image_scale: 75,
             save_folder: Some(r"D:\Shots".into()),
             custom_folders: vec!["/sdcard/Custom".into()],
+            wifi_reminder: false,
+            setup_done: true,
         };
         assert_eq!(first.update(changed.clone()).unwrap(), changed);
 

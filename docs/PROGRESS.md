@@ -1,6 +1,6 @@
 # ShotHop build progress
 RUN: ACTIVE
-CURRENT: Phase 5
+CURRENT: Phase 6
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -10,8 +10,8 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 2 Device layer | DONE | #2 | 2026-12-12 | Gates pass locally and in CI. Polls `adb devices -l` every 1.5 s; app starts the adb server on launch and stops it on exit. Tailwind v4 + shadcn/ui set up. Device test not run (no phone). |
 | 3 Screenshot pipeline | DONE | #3 | 2026-12-12 | Gates pass locally and in CI. Simulated (no phone): detection to clipboard median 493 ms, phone save to clipboard median 1,041 ms (release, 1080x2400). Soak: 1,000 simulated shots, 0 missed, 0 duplicates. `shothop-dev` needs `--features dev-cli`. Device tests not run (no phone). |
 | 4 Wi-Fi | DONE | #4 | 2026-12-12 | Gates pass locally and in CI. QR, pairing-code and cable-once flows, saved phones, reconnect every 4 s (15 s after 2 min), USB/Wi-Fi switch; tested against a fake phone network. Baseline now keyed by `ro.serialno` (survives Wi-Fi port changes). `adb mdns check`/`services` work with the bundled adb (docs/device-notes.md). Device tests not run (no phone). |
-| 5 App shell | IN PROGRESS | | | |
-| 6 Wizard, help and safety | TODO | | | |
+| 5 App shell | DONE | #5 | 2026-12-12 | Gates pass locally and in CI. Tray (status icons, menu), single instance, start with Windows (`--minimized`), settings (`settings.json`), notifications with preview + chime, last-20 grid with copy again, image size 100/75/50%, strict CSP. Idle (simulated phone, release): own CPU 0.05-0.07%, own memory 29-34 MB; WebView2 total ~405 MB working set (docs/benchmarks.md). Device tests not run (no phone). |
+| 6 Wizard, help and safety | IN PROGRESS | | | |
 | 7 Packaging and release | TODO | | | |
 | 8 Landing page | TODO | | | |
 | 9 Hardening | TODO | | | |
@@ -40,6 +40,11 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 5: turn on Start with Windows, sign out and in: ShotHop starts in the tray without opening the window.
 - Phase 5: set Windows display scaling to 125% and 150% and check the window and tray icon look right; use the whole window with the keyboard only (Tab, Enter, Space, Shift+F10 on a recent screenshot).
 - Phase 5: paste a screenshot copied at 75% and 50% image size into Excel, Word and Teams; check it's smaller and still sharp.
+- Phase 6: Capture wizard photos: replace the 12 placeholder SVGs in `app/src/assets/wizard/` with real phone screenshots (Samsung One UI, Huawei EMUI/HarmonyOS 2-4, a Pixel or other Android); the README there lists each one.
+- Phase 6: run the setup wizard with a real Samsung and a real Huawei phone, over USB and over Wi-Fi (Settings > Run setup again): check each phone step matches the phone's menus, the connect step turns green, and "Take a screenshot now" confirms the copy; press Ctrl+V in the paste box and in Excel. Not run (no phone).
+- Phase 6: connect over Wi-Fi, then choose USB (or Disconnect Wi-Fi): the "Turn off Wireless debugging" banner appears once; Don't remind me again turns it off (Settings > Wi-Fi). Connect over Wi-Fi again and quit from the tray: a Windows notification reminds you (only if not reminded earlier in the session). Not run (no phone).
+- Phase 6: Settings > Export logs: save the zip, open it and check `about.txt` and `logs/` hold nothing personal (automated test scans for the user name and home folder; a human look is still worthwhile).
+- Phase 6: HarmonyOS NEXT: confirm a HarmonyOS NEXT phone is not offered adb (as the troubleshooting text says), and whether HarmonyOS 2-4 models show Wireless debugging.
 
 ## Blocked
 - (none)

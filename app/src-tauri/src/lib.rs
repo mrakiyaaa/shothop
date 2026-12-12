@@ -4,9 +4,12 @@ pub mod adb;
 mod commands;
 pub mod logging;
 pub mod notify;
+pub mod privacy;
+pub mod reminder;
 pub mod screenshot;
 pub mod settings;
 mod shell;
+pub mod support;
 pub mod tray;
 pub mod wifi;
 
@@ -18,6 +21,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use adb::manager::{POLL_INTERVAL, STATUS_EVENT};
 use adb::{Adb, DeviceManager, DeviceState, SidecarRunner};
 use notify::Notifier;
+use reminder::WifiReminder;
 use screenshot::save::default_save_dir;
 use screenshot::{
     AdbSource, COPIED_EVENT, ERROR_EVENT, Pipeline, PipelineConfig, PipelineEvent,
@@ -39,7 +43,6 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    logging::init();
     let app = tauri::Builder::default()
         // First, so a second launch hands over before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -48,6 +51,8 @@ pub fn run() {
                 shell::show_main_window(app);
             }
         }))
+        // Next, so everything after it can log.
+        .plugin(logging::plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -73,6 +78,8 @@ pub fn run() {
                 TauriJsonStore::settings(handle.clone()),
             ));
             let current = settings.get();
+            log::info!("ShotHop {} started", handle.package_info().version);
+            app.manage(Arc::new(WifiReminder::new(current.wifi_reminder)));
             let notifier = Arc::new(Notifier::new(handle.config().identifier.clone()));
             notifier.set_enabled(current.notifications, current.sound);
             let default_save = default_save_dir();
@@ -90,6 +97,9 @@ pub fn run() {
                     }
                     if let Some(tray) = emitter.try_state::<AppTray>() {
                         tray.update(&emitter, |i| i.device = status.clone());
+                    }
+                    if let Some(reminder) = emitter.try_state::<Arc<WifiReminder>>() {
+                        reminder.observe_devices(status);
                     }
                 }));
             let emitter = handle.clone();
@@ -111,6 +121,12 @@ pub fn run() {
                     }
                     if let Some(tray) = emitter.try_state::<AppTray>() {
                         tray.update(&emitter, |i| i.mode = status.mode);
+                    }
+                    if emitter
+                        .try_state::<Arc<WifiReminder>>()
+                        .is_some_and(|r| r.observe_wifi(status))
+                    {
+                        shell::show_wifi_reminder(&emitter);
                     }
                 },
             ));
@@ -166,6 +182,7 @@ pub fn run() {
             commands::get_settings,
             commands::update_settings,
             commands::choose_save_folder,
+            commands::export_logs,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -181,6 +198,16 @@ pub fn run() {
         {
             if let Some(tray) = handle.try_state::<AppTray>() {
                 tray.close();
+            }
+            log::info!("ShotHop is quitting");
+            // Remind before Wi-Fi ends below, so it's shown once, as a
+            // notification that stays after ShotHop has gone (FR-23).
+            if handle
+                .try_state::<Arc<WifiReminder>>()
+                .is_some_and(|r| r.on_quit())
+                && let Some(notifier) = handle.try_state::<Arc<Notifier>>()
+            {
+                notifier.wifi_reminder(true);
             }
             // Stop the adb server we started, so no adb.exe outlives the app
             // (a running adb.exe would also block updates and uninstalls).

@@ -1,20 +1,25 @@
-import { Settings } from "lucide-react";
+import { CircleHelp, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ConnectionButton } from "@/components/ConnectionButton";
 import { connectionAction } from "@/lib/connection";
 import { DevicePicker } from "@/components/DevicePicker";
+import { HelpScreen } from "@/components/HelpScreen";
 import { PairDialog } from "@/components/PairDialog";
 import { ScreenshotGrid } from "@/components/ScreenshotGrid";
 import { ScreenshotPanel } from "@/components/ScreenshotPanel";
 import { SettingsScreen } from "@/components/SettingsScreen";
+import { SetupWizard } from "@/components/SetupWizard";
 import { StatusCard } from "@/components/StatusCard";
 import { WifiPanel } from "@/components/WifiPanel";
+import { WifiReminder } from "@/components/WifiReminder";
 import { Button } from "@/components/ui/button";
 import { useDeviceStatus } from "@/hooks/useDeviceStatus";
 import { useHistory } from "@/hooks/useHistory";
+import { useLogExport } from "@/hooks/useLogExport";
 import { usePipelineStatus } from "@/hooks/usePipelineStatus";
 import { useSettings } from "@/hooks/useSettings";
 import { useShellEvents } from "@/hooks/useShellEvents";
+import { useWifiReminder } from "@/hooks/useWifiReminder";
 import { useWifiStatus } from "@/hooks/useWifiStatus";
 import {
   type AdbVersion,
@@ -25,6 +30,9 @@ import {
   getAdbVersion,
   setConnectionMode,
 } from "@/lib/api";
+import type { TroubleTopic } from "@/lib/troubleshooting";
+
+type Screen = "main" | "settings" | "help" | "wizard";
 
 type AdbState =
   { kind: "loading" } | { kind: "ready"; version: AdbVersion } | { kind: "error"; message: string };
@@ -40,9 +48,17 @@ function App() {
   const wifi = useWifiStatus();
   const history = useHistory();
   const settings = useSettings();
-  const [screen, setScreen] = useState<"main" | "settings">("main");
+  const reminder = useWifiReminder();
+  const logExport = useLogExport();
+  const [screen, setScreen] = useState<Screen>("main");
+  /** Where Help and the wizard go back to. */
+  const [helpReturn, setHelpReturn] = useState<Screen>("main");
+  const [wizardReturn, setWizardReturn] = useState<Screen>("main");
+  const [helpTopic, setHelpTopic] = useState<TroubleTopic | undefined>(undefined);
   const [pairOpen, setPairOpen] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
+  /** The first-run wizard was closed in this session (its save may still be running). */
+  const [setupClosed, setSetupClosed] = useState(false);
 
   useShellEvents(
     (action) => {
@@ -50,12 +66,43 @@ function App() {
       if (action === "settings") {
         setScreen("settings");
       } else {
-        setScreen("main");
+        // Keep the wizard (and Help opened from it) on screen.
+        setScreen((current) => (current === "settings" ? "main" : current));
         if (action === "pair") setPairOpen(true);
       }
     },
     (message) => setShellError(message),
   );
+
+  const firstRun = settings.view !== null && !settings.view.settings.setupDone && !setupClosed;
+  const current: Screen = screen === "main" && firstRun ? "wizard" : screen;
+
+  function openHelp(topic?: TroubleTopic) {
+    setHelpTopic(topic);
+    setHelpReturn(current);
+    setScreen("help");
+  }
+
+  function runSetup() {
+    setWizardReturn(current === "help" ? helpReturn : current);
+    setScreen("wizard");
+  }
+
+  function finishSetup() {
+    setSetupClosed(true);
+    setScreen(wizardReturn === "wizard" ? "main" : wizardReturn);
+    setWizardReturn("main");
+    const view = settings.view;
+    if (view && !view.settings.setupDone) {
+      void settings.save({ ...view.settings, setupDone: true });
+    }
+  }
+
+  function neverRemind() {
+    reminder.dismiss();
+    const view = settings.view;
+    if (view) void settings.save({ ...view.settings, wifiReminder: false });
+  }
   /** "mode", a saved phone's id, or null. */
   const [wifiBusy, setWifiBusy] = useState<string | null>(null);
 
@@ -97,17 +144,54 @@ function App() {
     />
   );
 
-  if (screen === "settings") {
+  // The wizard stays mounted while Help, opened from it, is on screen.
+  const wizardMounted = current === "wizard" || (current === "help" && helpReturn === "wizard");
+  const wizard = wizardMounted && (
+    <div hidden={current !== "wizard"} className="flex flex-1 flex-col">
+      <SetupWizard
+        device={status}
+        pipeline={pipeline.status}
+        wifi={wifi.status}
+        busy={wifiBusy !== null}
+        onFinish={finishSetup}
+        onPair={() => setPairOpen(true)}
+        onConnectSaved={(id) => void withBusy(id, () => connectSavedPhone(id))}
+        onResume={() => void pipeline.setPaused(false)}
+        onHelp={openHelp}
+      />
+      {wifi.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {wifi.error}
+        </p>
+      )}
+    </div>
+  );
+
+  if (current !== "main") {
     return (
       <main className="flex min-h-screen flex-col gap-4 p-4">
-        <SettingsScreen
-          view={settings.view}
-          error={settings.error}
-          saving={settings.saving}
-          onSave={(next) => void settings.save(next)}
-          onChooseFolder={() => void settings.chooseFolder()}
-          onBack={() => setScreen("main")}
-        />
+        {wizard}
+        {current === "help" && (
+          <HelpScreen
+            topic={helpTopic}
+            onBack={() => setScreen(helpReturn)}
+            onRunSetup={runSetup}
+          />
+        )}
+        {current === "settings" && (
+          <SettingsScreen
+            view={settings.view}
+            error={settings.error}
+            saving={settings.saving}
+            onSave={(next) => void settings.save(next)}
+            onChooseFolder={() => void settings.chooseFolder()}
+            onBack={() => setScreen("main")}
+            onRunSetup={runSetup}
+            onHelp={() => openHelp()}
+            onExportLogs={() => void logExport.run()}
+            logExport={logExport}
+          />
+        )}
         {pairDialog}
       </main>
     );
@@ -122,16 +206,31 @@ function App() {
             Take a screenshot on your phone. Paste it on your PC.
           </p>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Settings"
-          title="Settings"
-          onClick={() => setScreen("settings")}
-        >
-          <Settings aria-hidden />
-        </Button>
+        <div className="flex gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Help"
+            title="Help"
+            onClick={() => openHelp()}
+          >
+            <CircleHelp aria-hidden />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => setScreen("settings")}
+          >
+            <Settings aria-hidden />
+          </Button>
+        </div>
       </header>
+
+      {reminder.visible && (
+        <WifiReminder onDismiss={reminder.dismiss} onNever={neverRemind} busy={settings.saving} />
+      )}
 
       <StatusCard status={status}>
         <ConnectionButton

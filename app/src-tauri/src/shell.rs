@@ -14,6 +14,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::commands::{AppPipeline, AppWifi};
 use crate::notify::Notifier;
+use crate::reminder::{WIFI_REMINDER_EVENT, WifiReminder};
 use crate::screenshot::save::default_save_dir;
 use crate::settings::{AppSettings, JsonStore, SETTINGS_FILE, SETTINGS_KEY, SettingsManager};
 use crate::tray::{TrayIconKind, TrayInputs, TrayView, ids, render_icon, tray_view};
@@ -69,6 +70,31 @@ pub fn apply_settings(app: &AppHandle, settings: &AppSettings) {
     }
     if let Some(notifier) = app.try_state::<Arc<Notifier>>() {
         notifier.set_enabled(settings.notifications, settings.sound);
+    }
+    if let Some(reminder) = app.try_state::<Arc<WifiReminder>>() {
+        reminder.set_enabled(settings.wifi_reminder);
+    }
+}
+
+/// Shows the Wireless debugging reminder: in the window, and as a
+/// notification when the window is hidden (a tray action ended Wi-Fi).
+pub fn show_wifi_reminder(app: &AppHandle) {
+    if let Err(e) = app.emit(WIFI_REMINDER_EVENT, ()) {
+        log::warn!("couldn't send the Wireless debugging reminder to the window: {e}");
+    }
+    // Checked on the main thread: asking from a core thread would block
+    // until the main thread is free, which it isn't while quitting.
+    let handle = app.clone();
+    let posted = app.run_on_main_thread(move || {
+        let hidden = handle
+            .get_webview_window(MAIN_WINDOW)
+            .is_none_or(|w| !w.is_visible().unwrap_or(false));
+        if hidden && let Some(notifier) = handle.try_state::<Arc<Notifier>>() {
+            notifier.wifi_reminder(false);
+        }
+    });
+    if posted.is_err() {
+        log::warn!("couldn't show the Wireless debugging reminder");
     }
 }
 

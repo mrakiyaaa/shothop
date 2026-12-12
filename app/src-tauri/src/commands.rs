@@ -7,10 +7,12 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::adb::{Adb, AdbError, AdbVersion, Device, DeviceManager, DeviceStatus};
+use crate::privacy::Redactor;
 use crate::screenshot::save::default_save_dir;
 use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, ScreenshotCopied, SystemClipboard};
 use crate::settings::{AppSettings, SettingsView};
 use crate::shell::{AppSettingsManager, MAIN_WINDOW, apply_settings};
+use crate::support::{AboutInfo, export_to_file, windows_version};
 use crate::wifi::app::TauriStore;
 use crate::wifi::{CodePairOutcome, ConnectionMode, QrPairing, WifiError, WifiManager, WifiStatus};
 
@@ -228,5 +230,163 @@ pub async fn choose_save_folder(app: AppHandle) -> Result<Option<String>, String
         None => Ok(None),
         Some(Ok(path)) => Ok(Some(path.to_string_lossy().into_owned())),
         Some(Err(_)) => Err("That folder can't be used. Pick a folder on this PC.".into()),
+    }
+}
+
+// ----- Logs -----
+
+fn on_off(value: bool) -> String {
+    if value { "on" } else { "off" }.to_owned()
+}
+
+/// Settings and Wi-Fi state for `about.txt`: no paths, serials or addresses.
+fn about_details(settings: &AppSettings, wifi: Option<&WifiStatus>) -> Vec<(String, String)> {
+    let mut details = vec![
+        ("Keep copies".to_owned(), on_off(settings.keep_copies)),
+        (
+            "Save folder".to_owned(),
+            if settings.save_folder.is_some() {
+                "chosen by the user"
+            } else {
+                "default"
+            }
+            .to_owned(),
+        ),
+        ("Notifications".to_owned(), on_off(settings.notifications)),
+        ("Sound".to_owned(), on_off(settings.sound)),
+        (
+            "Start with Windows".to_owned(),
+            on_off(settings.start_with_windows),
+        ),
+        (
+            "Image size".to_owned(),
+            format!("{}%", settings.image_scale),
+        ),
+        (
+            "Extra folders".to_owned(),
+            settings.custom_folders.len().to_string(),
+        ),
+        (
+            "Wireless debugging reminder".to_owned(),
+            on_off(settings.wifi_reminder),
+        ),
+    ];
+    if let Some(wifi) = wifi {
+        details.push((
+            "Connection mode".to_owned(),
+            match wifi.mode {
+                ConnectionMode::Usb => "USB",
+                ConnectionMode::Wifi => "Wi-Fi",
+            }
+            .to_owned(),
+        ));
+        details.push((
+            "Saved Wi-Fi phones".to_owned(),
+            wifi.saved_phones.len().to_string(),
+        ));
+    }
+    details
+}
+
+/// Asks where to save, then writes a zip with ShotHop's logs and an
+/// `about.txt` (app, Windows and adb versions), and shows it in Explorer.
+/// Resolves to the zip's path, or null if the user cancelled.
+#[tauri::command]
+pub async fn export_logs(
+    app: AppHandle,
+    adb: State<'_, Adb>,
+    manager: State<'_, AppSettingsManager>,
+    wifi: State<'_, AppWifi>,
+) -> Result<Option<String>, String> {
+    let now = tauri_plugin_log::TimezoneStrategy::UseLocal.get_now();
+    let (date, time) = (
+        format!(
+            "{:04}-{:02}-{:02}",
+            now.year(),
+            u8::from(now.month()),
+            now.day()
+        ),
+        format!("{:02}-{:02}-{:02}", now.hour(), now.minute(), now.second()),
+    );
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Export ShotHop logs")
+        .set_file_name(format!("shothop-logs-{date}-{time}.zip"))
+        .add_filter("Zip file", &["zip"]);
+    if let Some(dir) = dirs::desktop_dir() {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.save_file(move |path| {
+        let _ = tx.send(path);
+    });
+    let chosen = rx
+        .await
+        .map_err(|_| "The save dialog closed unexpectedly.".to_owned())?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen
+        .into_path()
+        .map_err(|_| "That place can't be used. Pick a folder on this PC.".to_owned())?;
+
+    let adb_version = match adb.version().await {
+        Ok(v) => match v.platform_tools {
+            Some(pt) => format!("{} (Platform-Tools {pt})", v.adb),
+            None => v.adb,
+        },
+        Err(_) => "couldn't run adb".to_owned(),
+    };
+    let about = AboutInfo {
+        app_version: app.package_info().version.to_string(),
+        windows: windows_version(),
+        adb: adb_version,
+        exported: format!("{date} {}", time.replace('-', ":")),
+        details: about_details(&manager.get(), Some(&wifi.status())),
+    };
+    let log_dir = app.path().app_log_dir().ok();
+    log::info!("exporting the logs");
+    log::logger().flush();
+    let target = path.clone();
+    let names = tauri::async_runtime::spawn_blocking(move || {
+        export_to_file(&target, log_dir.as_deref(), &about, &Redactor::from_env())
+    })
+    .await
+    .map_err(|_| "Couldn't export the logs.".to_owned())?
+    .map_err(|e| {
+        log::warn!("couldn't export the logs");
+        e.to_string()
+    })?;
+    log::info!("exported {} files", names.len());
+    let shown = path.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        tauri_plugin_opener::reveal_item_in_dir(shown)
+    })
+    .await;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn about_details_hold_no_paths() {
+        let settings = AppSettings {
+            save_folder: Some(r"D:\Shots".into()),
+            custom_folders: vec!["/sdcard/Shots".into()],
+            ..AppSettings::default()
+        };
+        let details = about_details(&settings, None);
+        let text: String = details.iter().map(|(n, v)| format!("{n}: {v}\n")).collect();
+        assert!(text.contains("Save folder: chosen by the user"));
+        assert!(text.contains("Extra folders: 1"));
+        assert!(text.contains("Image size: 100%"));
+        assert!(!text.contains("Shots"), "{text}");
     }
 }

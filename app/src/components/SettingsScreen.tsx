@@ -1,10 +1,17 @@
-import { ArrowLeft, FolderOpen, Plus, X } from "lucide-react";
+import { ArrowLeft, FileArchive, FolderOpen, LifeBuoy, Plus, RotateCcw, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { type AppSettings, IMAGE_SCALES, type ImageScale, type SettingsView } from "@/lib/api";
+
+/** The state of Export logs. */
+export interface LogExportView {
+  busy: boolean;
+  savedTo: string | null;
+  error: string | null;
+}
 
 interface SettingsScreenProps {
   view: SettingsView | null;
@@ -13,6 +20,10 @@ interface SettingsScreenProps {
   onSave: (settings: AppSettings) => void;
   onChooseFolder: () => void;
   onBack: () => void;
+  onRunSetup: () => void;
+  onHelp: () => void;
+  onExportLogs: () => void;
+  logExport: LogExportView;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -68,6 +79,10 @@ export function SettingsScreen({
   onSave,
   onChooseFolder,
   onBack,
+  onRunSetup,
+  onHelp,
+  onExportLogs,
+  logExport,
 }: SettingsScreenProps) {
   const [folder, setFolder] = useState("");
   const folderId = useId();
@@ -192,6 +207,16 @@ export function SettingsScreen({
         />
       </Section>
 
+      <Section title="Wi-Fi">
+        <Toggle
+          label="Remind me to turn off Wireless debugging"
+          hint="Once per session, when ShotHop ends a Wi-Fi connection or quits."
+          checked={s.wifiReminder}
+          disabled={saving}
+          onChange={(wifiReminder) => change({ wifiReminder })}
+        />
+      </Section>
+
       <Section title="Extra screenshot folders">
         <p className="text-xs text-muted-foreground">
           ShotHop already watches the usual folders. Add another if your phone or app saves
@@ -234,6 +259,37 @@ export function SettingsScreen({
             </Button>
           </div>
         </form>
+      </Section>
+
+      <Section title="Setup and help">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={onRunSetup}>
+            <RotateCcw aria-hidden data-icon="inline-start" />
+            Run setup again
+          </Button>
+          <Button variant="outline" size="sm" onClick={onHelp}>
+            <LifeBuoy aria-hidden data-icon="inline-start" />
+            Troubleshooting
+          </Button>
+          <Button variant="outline" size="sm" disabled={logExport.busy} onClick={onExportLogs}>
+            <FileArchive aria-hidden data-icon="inline-start" />
+            {logExport.busy ? "Exporting..." : "Export logs..."}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Export logs makes a zip to attach to a bug report: ShotHop's logs and the app, Windows and
+          adb versions. No screenshots or personal data.
+        </p>
+        {logExport.savedTo && (
+          <p role="status" className="text-sm break-all" data-testid="logs-saved">
+            Saved to {logExport.savedTo}
+          </p>
+        )}
+        {logExport.error && (
+          <p role="alert" className="text-sm text-destructive" data-testid="logs-error">
+            {logExport.error}
+          </p>
+        )}
       </Section>
 
       {error && (

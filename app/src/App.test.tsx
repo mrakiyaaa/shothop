@@ -199,8 +199,8 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    // The device, pipeline, Wi-Fi, history and two tray listeners all stop.
-    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(6));
+    // The device, pipeline, Wi-Fi, history, two tray and the reminder listeners all stop.
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(7));
   });
 
   it("shows the last copied screenshot and follows pipeline-status events", async () => {
@@ -468,5 +468,183 @@ describe("App", () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect Wi-Fi" }));
     await waitFor(() => expect(setMode).toHaveBeenCalledWith({ mode: "usb" }));
+  });
+
+  it("runs the setup wizard on first start and remembers when it's skipped", async () => {
+    let stored: SettingsView = settingsView({ setupDone: false });
+    const update = vi.fn((args: { settings: AppSettings }) => {
+      stored = { ...stored, settings: args.settings };
+      return Promise.resolve(stored);
+    });
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_settings: () => Promise.resolve(stored),
+      update_settings: update,
+    });
+    const first = render(<App />);
+    expect(await screen.findByTestId("setup-wizard")).toBeInTheDocument();
+    expect(screen.queryByTestId("status-card")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        settings: expect.objectContaining({ setupDone: true }) as AppSettings,
+      }),
+    );
+    first.unmount();
+
+    // The next start goes straight to the main window.
+    render(<App />);
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_settings"));
+    expect(screen.queryByTestId("setup-wizard")).not.toBeInTheDocument();
+  });
+
+  it("finishes the wizard with a test screenshot", async () => {
+    const update = vi.fn((args: { settings: AppSettings }) =>
+      Promise.resolve({ ...settingsView(), settings: args.settings }),
+    );
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      get_settings: settingsView({ setupDone: false }),
+      update_settings: update,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+    fireEvent.click(screen.getByRole("button", { name: /^USB cable/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Samsung/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByTestId("wizard-connected")).toHaveTextContent("SM S918B");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(handlers["pipeline-status"]).toBeDefined());
+    emitPipeline(pipelineStatus({ lastCopied: copied({ id: 5 }) }));
+    expect(await screen.findByTestId("wizard-copied")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        settings: expect.objectContaining({ setupDone: true }) as AppSettings,
+      }),
+    );
+  });
+
+  it("keeps the wizard's place while its help is open", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_settings: settingsView({ setupDone: false }),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Get started" }));
+    fireEvent.click(screen.getByRole("button", { name: /^USB cable/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Huawei/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Having trouble?" }));
+    expect(await screen.findByTestId("help-screen")).toBeInTheDocument();
+    expect(screen.getByTestId("setup-wizard").parentElement).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("setup-wizard")).toHaveAttribute("data-step", "connect");
+    expect(screen.getByTestId("setup-wizard")).toBeVisible();
+  });
+
+  it("the tray's Pair new phone opens over the wizard", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_settings: settingsView({ setupDone: false }),
+      start_qr_pairing: { payload: "WIFI:T:ADB;S:a;P:b;;", svg: "<svg></svg>" },
+      cancel_pairing: wifiStatus(),
+    });
+    render(<App />);
+    expect(await screen.findByTestId("setup-wizard")).toBeInTheDocument();
+    await waitFor(() => expect(handlers["shell-action"]).toBeDefined());
+    emitShell("shell-action", "pair");
+    expect(await screen.findByRole("dialog", { name: "Pair over Wi-Fi" })).toBeInTheDocument();
+    expect(screen.getByTestId("setup-wizard")).toBeInTheDocument();
+  });
+
+  it("runs setup again from Settings and returns there", async () => {
+    const update = vi.fn();
+    answer({ adb_version: version, get_status: status(), update_settings: update });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run setup again" }));
+    expect(screen.getByTestId("setup-wizard")).toHaveAttribute("data-step", "welcome");
+    fireEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(await screen.findByTestId("settings-screen")).toBeInTheDocument();
+    // Setup was already done: nothing to save.
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("opens help from the main window", async () => {
+    answer({ adb_version: version, get_status: status() });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Help" }));
+    expect(await screen.findByTestId("troubleshooting")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+  });
+
+  it("shows the Wireless debugging reminder and can turn it off", async () => {
+    const update = vi.fn((args: { settings: AppSettings }) =>
+      Promise.resolve({ ...settingsView(), settings: args.settings }),
+    );
+    answer({ adb_version: version, get_status: status(), update_settings: update });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    await waitFor(() => expect(handlers["wifi-reminder"]).toBeDefined());
+    act(() => handlers["wifi-reminder"]?.({ payload: null }));
+    expect(screen.getByTestId("wifi-reminder")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Got it" }));
+    expect(screen.queryByTestId("wifi-reminder")).not.toBeInTheDocument();
+
+    act(() => handlers["wifi-reminder"]?.({ payload: null }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Don't remind me again" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Don't remind me again" }));
+    expect(screen.queryByTestId("wifi-reminder")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        settings: expect.objectContaining({ wifiReminder: false }) as AppSettings,
+      }),
+    );
+  });
+
+  it("exports logs from Settings", async () => {
+    let finish: (path: string | null) => void = () => {};
+    const exportLogs = vi.fn(() => new Promise<string | null>((resolve) => (finish = resolve)));
+    answer({ adb_version: version, get_status: status(), export_logs: exportLogs });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export logs..." }));
+    expect(await screen.findByRole("button", { name: "Exporting..." })).toBeDisabled();
+    act(() => finish("C:\\Exports\\shothop-logs.zip"));
+    expect(await screen.findByTestId("logs-saved")).toHaveTextContent("shothop-logs.zip");
+    expect(exportLogs).toHaveBeenCalledOnce();
+  });
+
+  it("says nothing when the export is cancelled, and shows export errors", async () => {
+    let calls = 0;
+    answer({
+      adb_version: version,
+      get_status: status(),
+      export_logs: () =>
+        ++calls === 1 ? Promise.resolve(null) : Promise.reject("Couldn't write the zip file."),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export logs..." }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Export logs..." })).toBeEnabled(),
+    );
+    expect(screen.queryByTestId("logs-saved")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Export logs..." }));
+    expect(await screen.findByTestId("logs-error")).toHaveTextContent(
+      "Couldn't write the zip file.",
+    );
   });
 });

@@ -11,7 +11,9 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/` | Tauri 2 desktop app: React + TypeScript + Vite UI |
 | `app/src/lib/api.ts` | Typed wrappers for every Tauri command (the UI's only door to Rust) |
 | `app/src/components/` | React components; `components/ui/` holds shadcn/ui components (add more with `pnpm dlx shadcn@latest add <name>` from `app/`) |
-| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen) |
+| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen), `useWifiReminder`, `useLogExport` |
+| `app/src/lib/wizard.ts` | First-run wizard state machine (pure reducer; `SetupWizard` renders it). Phone steps per brand in `lib/phoneGuides.ts`, troubleshooting topics in `lib/troubleshooting.ts` |
+| `app/src/assets/wizard/` | Wizard pictures (placeholders until real phone screenshots replace them; see its README) |
 | `app/scripts/screens.mjs` | Renders every screen into `docs/screens/` (`pnpm --filter app screens`; Vite + system Edge via `playwright-core`, fake Tauri core) |
 | `app/src-tauri/` | Rust core (crate `shothop`, lib `shothop_lib`) |
 | `app/src-tauri/src/adb/` | Everything that runs the bundled adb: `client.rs` (`Adb`), `devices.rs` (parser), `manager.rs` (`DeviceManager`) |
@@ -19,11 +21,15 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src-tauri/src/settings.rs` | `AppSettings` (`settings.json` in `tauri-plugin-store`), validation, `SettingsManager`, applying settings to the pipeline |
 | `app/src-tauri/src/tray.rs` | What the tray shows (`tray_view`, pure and tested) and the four status icons |
 | `app/src-tauri/src/shell.rs` | Tauri glue: tray icon + menu (`AppTray`), show/hide the window, `shell-action`/`shell-error` events, the settings store |
+| `app/src-tauri/src/logging.rs` | Rotating log files (`tauri-plugin-log`, `shothop.log` in the app's log folder) and the stderr logger for dev tools |
+| `app/src-tauri/src/privacy.rs` | `Redactor`: replaces the user name, home folder, computer name and inline images in log lines and exports |
+| `app/src-tauri/src/support.rs` | Export logs: zip with the logs and `about.txt` (app, Windows, adb versions) |
+| `app/src-tauri/src/reminder.rs` | `WifiReminder`: when to remind to turn off Wireless debugging (once per session) |
 | `app/src-tauri/src/notify.rs` | "Screenshot copied" notification with preview (`tauri-winrt-notification`) and the chime (`rodio`), each switchable, one per burst |
 | `app/src-tauri/src/wifi/` | Wi-Fi: `parse.rs` (mdns, pair, connect, `ip` output), `qr.rs` (QR credentials + SVG), `flows.rs` (QR pairing, pairing code, cable once, reconnect over a `WifiAdb` trait), `saved.rs` (saved phones + mode), `manager.rs` (`WifiManager`: pairing, auto-reconnect, mode switch), `app.rs` (`tauri-plugin-store` + `DeviceView` glue), `fake.rs` (fake phone network for tests) |
 | `app/src-tauri/src/bin/fake-adb.rs` | Dev-only stand-in for `adb.exe` (one simulated USB phone) used by `scripts/perf-idle.ps1`; `--features dev-cli` |
 | `app/src-tauri/src/bin/shothop-dev.rs` | Dev-only CLI, built with `--features dev-cli`: `shothop-dev watch --once --timeout 15`, `shothop-dev simulate --count 20`, `shothop-dev wifi cable`, `shothop-dev wifi drop-test --address IP:PORT` |
-| `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test) |
+| `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test), `log_export.rs` (export zip scanned for the real user name and home folder, read at run time) |
 | `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
 | `site/` | Astro landing page |
 | `scripts/` | PowerShell helper scripts |
@@ -64,7 +70,8 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 - Command errors reach the UI as plain-English strings.
 - The app is a tray app: closing the window hides it, Quit is in the tray menu, `--minimized` starts it hidden (the start-with-Windows entry). Tray updates go through `AppTray::update`, which posts to the main thread; never call tray or menu methods from core threads directly.
 - The webview has a strict CSP (`img-src 'self' data:`): images reach the UI as `data:` URLs from Rust, never as file paths.
-- Logs never contain screenshots, file contents, user names or local paths.
+- Logs never contain screenshots, file contents, user names or local paths. Use `log::info!`/`warn!` (they go to `shothop.log`); every line also passes through `privacy::Redactor`, but don't rely on it: log error kinds, not error text. The webview has no `log:` permission.
+- First run: `setupDone` in `settings.json` decides whether the window opens on the setup wizard. With `--minimized` the window stays hidden; the wizard waits for the first time the user opens it.
 
 ## Coding rules
 

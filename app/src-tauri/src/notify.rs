@@ -137,6 +137,24 @@ impl Notifier {
     }
 }
 
+impl Notifier {
+    /// Shows the Wireless debugging reminder as a notification (whatever the
+    /// screenshot notification setting; the reminder has its own). With
+    /// `wait`, returns once Windows has it, so it can be shown while quitting.
+    pub fn wifi_reminder(&self, wait: bool) {
+        use crate::reminder::{REMINDER_TEXT, REMINDER_TITLE};
+        let app_id = self.app_id.clone();
+        let show = move || show_toast(&app_id, REMINDER_TITLE, REMINDER_TEXT, None);
+        if wait {
+            if show().is_err() {
+                log::warn!("couldn't show the Wireless debugging reminder");
+            }
+        } else {
+            spawn("reminder", show);
+        }
+    }
+}
+
 fn spawn(name: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let started = std::thread::Builder::new()
         .name(format!("shothop-{name}"))
