@@ -67,6 +67,7 @@ const settings = {
     customFolders: ["/sdcard/Download/Screenshots"],
     wifiReminder: true,
     setupDone: true,
+    checkUpdates: true,
   },
   defaultSaveFolder: "C:\\Users\\You\\Pictures\\ShotHop",
 };
@@ -85,6 +86,14 @@ const saved = {
   method: "qr_code",
 };
 
+const updateIdle = {
+  state: "upToDate",
+  currentVersion: "0.1.0-beta.1",
+  dismissed: false,
+  autoCheck: true,
+};
+const updateOffer = { ...updateIdle, state: "available", update: { version: "0.2.0" } };
+
 const base = {
   adb_version: { adb: "1.0.41", platformTools: "37.0.3-16887417" },
   get_status: {
@@ -102,6 +111,7 @@ const base = {
     svg: qrPlaceholder(),
   },
   cancel_pairing: wifiIdle,
+  get_update_status: updateIdle,
 };
 
 /** A QR-like pattern (not a real code) for the pairing screenshot. */
@@ -205,6 +215,12 @@ const scenes = [
   { name: "settings", action: "settings", replies: {} },
   { name: "settings-dark", action: "settings", scheme: "dark", replies: {} },
   { name: "pair-qr", action: "pair", replies: {} },
+  { name: "main-update-available", replies: { get_update_status: updateOffer } },
+  {
+    name: "settings-update-available",
+    action: "settings",
+    replies: { get_update_status: { ...updateOffer, dismissed: true } },
+  },
   { name: "main-wifi-reminder", events: [["wifi-reminder", null]], replies: {} },
   { name: "help", clicks: ["Help", { text: "Stuck on" }], replies: {} },
   { name: "wizard-welcome", ...wizard([]) },

@@ -165,6 +165,8 @@ export interface AppSettings {
   wifiReminder: boolean;
   /** The first-run wizard was finished or skipped. */
   setupDone: boolean;
+  /** Check for a newer ShotHop on start and once a day. */
+  checkUpdates: boolean;
 }
 
 /** Mirrors `SettingsView` in src-tauri/src/settings.rs. */
@@ -183,8 +185,63 @@ export const SHELL_ERROR_EVENT = "shell-error";
 /** Sent when ShotHop ends a Wi-Fi session: remind to turn off Wireless debugging. */
 export const WIFI_REMINDER_EVENT = "wifi-reminder";
 
+/** Mirrors `UpdateInfo` in src-tauri/src/updater.rs. */
+export interface UpdateInfo {
+  version: string;
+}
+
+/** Mirrors `UpdateState` in src-tauri/src/updater.rs. */
+export type UpdateState =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "upToDate" }
+  | { state: "available"; update: UpdateInfo }
+  | { state: "downloading"; update: UpdateInfo; percent: number | null }
+  | { state: "installing"; update: UpdateInfo }
+  | { state: "error"; message: string };
+
+/** Mirrors `UpdateStatus` in src-tauri/src/updater.rs. */
+export type UpdateStatus = UpdateState & {
+  currentVersion: string;
+  /** "Later" was chosen for the version on offer: no banner this session. */
+  dismissed: boolean;
+  /** Automatic checks are on. */
+  autoCheck: boolean;
+};
+
+/** Sent whenever the update status changes. */
+export const UPDATE_STATUS_EVENT = "update-status";
+
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
+}
+
+export function getUpdateStatus(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("get_update_status");
+}
+
+/** Checks GitHub for a newer ShotHop now. */
+export function checkForUpdates(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("check_for_updates");
+}
+
+/** Downloads and installs the update on offer; ShotHop closes and reopens. */
+export function installUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("install_update");
+}
+
+/** "Later": no update banner for this version until ShotHop restarts. */
+export function dismissUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("dismiss_update");
+}
+
+/** Opens the release notes of `version` in the browser. */
+export function openReleaseNotes(version: string): Promise<void> {
+  return invoke<void>("open_release_notes", { version });
+}
+
+export function onUpdateStatus(handler: (status: UpdateStatus) => void): Promise<UnlistenFn> {
+  return listen<UpdateStatus>(UPDATE_STATUS_EVENT, (event) => handler(event.payload));
 }
 
 /** Asks adb for the connected phones right now. */

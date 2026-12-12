@@ -11,8 +11,9 @@ use crate::privacy::Redactor;
 use crate::screenshot::save::default_save_dir;
 use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, ScreenshotCopied, SystemClipboard};
 use crate::settings::{AppSettings, SettingsView};
-use crate::shell::{AppSettingsManager, MAIN_WINDOW, apply_settings};
+use crate::shell::{self, AppSettingsManager, MAIN_WINDOW, apply_settings};
 use crate::support::{AboutInfo, export_to_file, windows_version};
+use crate::updater::{InstallOutcome, TauriUpdates, UpdateManager, UpdateStatus, release_url};
 use crate::wifi::app::TauriStore;
 use crate::wifi::{CodePairOutcome, ConnectionMode, QrPairing, WifiError, WifiManager, WifiStatus};
 
@@ -24,6 +25,9 @@ pub type AppPipeline = Arc<Pipeline<AdbSource, SystemClipboard>>;
 
 /// The Wi-Fi manager the app runs, shared with the commands.
 pub type AppWifi = Arc<WifiManager<Adb, TauriStore<tauri::Wry>, AppDevices>>;
+
+/// The update checker the app runs, shared with the commands.
+pub type AppUpdates = Arc<UpdateManager<TauriUpdates<tauri::Wry>>>;
 
 /// Returns the version of the bundled adb.
 #[tauri::command]
@@ -270,6 +274,10 @@ fn about_details(settings: &AppSettings, wifi: Option<&WifiStatus>) -> Vec<(Stri
             "Wireless debugging reminder".to_owned(),
             on_off(settings.wifi_reminder),
         ),
+        (
+            "Check for updates".to_owned(),
+            on_off(settings.check_updates),
+        ),
     ];
     if let Some(wifi) = wifi {
         details.push((
@@ -371,6 +379,63 @@ pub async fn export_logs(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// Returns the update status (also sent as the `update-status` event).
+#[tauri::command]
+pub fn get_update_status(updates: State<'_, AppUpdates>) -> UpdateStatus {
+    updates.status()
+}
+
+/// Checks GitHub for a newer ShotHop now (the user pressed the button).
+#[tauri::command]
+pub async fn check_for_updates(updates: State<'_, AppUpdates>) -> Result<UpdateStatus, String> {
+    Ok(updates.check(true).await)
+}
+
+/// Downloads and installs the update the user agreed to. ShotHop stops its
+/// adb server first (the installer replaces adb.exe), then the installer
+/// closes ShotHop and opens the new version. Progress arrives as
+/// `update-status` events.
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    updates: State<'_, AppUpdates>,
+) -> Result<UpdateStatus, String> {
+    let updates = updates.inner().clone();
+    let handle = app.clone();
+    let outcome = updates
+        .install(async move {
+            shell::hide_tray(&handle).await;
+            crate::stop_core(handle).await;
+        })
+        .await;
+    if outcome == InstallOutcome::FailedAfterShutdown {
+        // adb and Wi-Fi are stopped: start again cleanly.
+        log::warn!("restarting after a failed update");
+        app.restart();
+    }
+    Ok(updates.status())
+}
+
+/// "Later": hides the update banner for this version until ShotHop restarts.
+#[tauri::command]
+pub fn dismiss_update(updates: State<'_, AppUpdates>) -> UpdateStatus {
+    updates.dismiss()
+}
+
+/// Opens the release notes of `version` on GitHub in the browser.
+#[tauri::command]
+pub fn open_release_notes(version: String) -> Result<(), String> {
+    if version.is_empty()
+        || !version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return Err("That isn't a ShotHop version.".into());
+    }
+    tauri_plugin_opener::open_url(release_url(&version), None::<&str>)
+        .map_err(|_| "Couldn't open the browser.".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,6 +452,7 @@ mod tests {
         assert!(text.contains("Save folder: chosen by the user"));
         assert!(text.contains("Extra folders: 1"));
         assert!(text.contains("Image size: 100%"));
+        assert!(text.contains("Check for updates: on"));
         assert!(!text.contains("Shots"), "{text}");
     }
 }

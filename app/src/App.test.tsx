@@ -47,6 +47,12 @@ function answer(custom: Record<string, unknown>) {
     get_wifi_status: wifiStatus(),
     get_history: [],
     get_settings: settingsView(),
+    get_update_status: {
+      state: "idle",
+      currentVersion: "0.1.0-beta.1",
+      dismissed: false,
+      autoCheck: true,
+    },
     ...custom,
   };
   invoke.mockImplementation((command: string, args?: unknown) => {
@@ -199,8 +205,39 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    // The device, pipeline, Wi-Fi, history, two tray and the reminder listeners all stop.
-    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(7));
+    // The device, pipeline, Wi-Fi, history, two tray, the reminder and the update listeners all stop.
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(8));
+  });
+
+  it("offers an update from the core and installs only after the user agrees", async () => {
+    const offer = {
+      state: "available",
+      update: { version: "0.2.0" },
+      currentVersion: "0.1.0-beta.1",
+      dismissed: false,
+      autoCheck: true,
+    };
+    answer({
+      adb_version: version,
+      get_status: status(),
+      install_update: { ...offer, state: "installing" },
+      dismiss_update: { ...offer, dismissed: true },
+    });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    expect(screen.queryByTestId("update-banner")).not.toBeInTheDocument();
+    act(() => handlers["update-status"]?.({ payload: offer }));
+    expect(screen.getByTestId("update-banner")).toHaveTextContent("ShotHop 0.2.0 is available");
+    expect(invoke).not.toHaveBeenCalledWith("install_update");
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(screen.queryByTestId("update-banner")).not.toBeInTheDocument());
+    // A later status (for example after a restart) offers it again.
+    act(() => handlers["update-status"]?.({ payload: offer }));
+    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("install_update"));
+    await waitFor(() =>
+      expect(screen.getByTestId("update-banner")).toHaveTextContent("Installing ShotHop 0.2.0"),
+    );
   });
 
   it("shows the last copied screenshot and follows pipeline-status events", async () => {

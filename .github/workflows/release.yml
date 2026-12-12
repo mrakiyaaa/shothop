@@ -1,0 +1,113 @@
+name: Release
+
+# Builds ShotHop for a version tag and leaves a DRAFT GitHub Release with the
+# installer, the portable zip, latest.json (for the updater), SHA-256
+# checksums and notes made from the commits. A person publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and draft the release (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Code signing runs only when both secrets exist (see docs/releasing.md).
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The whole history, for the notes since the previous tag.
+          fetch-depth: 0
+
+      - name: Tag matches the app version
+        run: node scripts/version.mjs check ${{ github.ref_name }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Fetch bundled adb
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-adb.ps1
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Import the code-signing certificate
+        if: env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          try {
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          } finally {
+            Remove-Item $pfx -Force
+          }
+          $conf = @{ bundle = @{ windows = @{
+            certificateThumbprint = $cert.Thumbprint
+            digestAlgorithm = "sha256"
+            timestampUrl = "http://timestamp.digicert.com"
+          } } } | ConvertTo-Json -Depth 5
+          $confPath = Join-Path $env:RUNNER_TEMP "signing.conf.json"
+          [IO.File]::WriteAllText($confPath, $conf)
+          "TAURI_SIGNING_CONFIG=--config=$confPath" >> $env:GITHUB_ENV
+          "SHOTHOP_SIGNED=1" >> $env:GITHUB_ENV
+
+      - name: Code signing skipped
+        if: env.WINDOWS_CERTIFICATE == '' || env.WINDOWS_CERTIFICATE_PASSWORD == ''
+        run: echo "No code-signing certificate in the secrets; building unsigned."
+
+      - name: Build the installer
+        shell: pwsh
+        env:
+          # Signs the installer for the updater (latest.json).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "The TAURI_SIGNING_PRIVATE_KEY secret is missing." }
+          $extra = @()
+          if ($env:TAURI_SIGNING_CONFIG) { $extra += $env:TAURI_SIGNING_CONFIG }
+          pnpm --filter app tauri build @extra
+          if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+
+      - name: Package the release
+        shell: pwsh
+        run: |
+          $signed = @()
+          if ($env:SHOTHOP_SIGNED) { $signed += "-Signed" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir release -Repo "${{ github.repository }}" @signed
+          if ($LASTEXITCODE -ne 0) { throw "packaging failed" }
+
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.Substring(1)
+          $files = Get-ChildItem release -File | Where-Object { $_.Name -ne "notes.md" } | ForEach-Object { $_.FullName }
+          $flags = @("--draft", "--verify-tag", "--title", "ShotHop $version", "--notes-file", "release/notes.md")
+          if ($version.Contains("-")) { $flags += "--prerelease" }
+          gh release create $tag @files @flags
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
