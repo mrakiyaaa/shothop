@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod decode;
 pub mod listing;
 pub mod pipeline;
+pub mod resize;
 pub mod save;
 pub mod sim;
 
@@ -18,8 +19,8 @@ use std::path::Path;
 pub use adb_source::AdbSource;
 pub use clipboard::{ClipboardSink, SystemClipboard};
 pub use pipeline::{
-    COPIED_EVENT, ERROR_EVENT, Pipeline, PipelineConfig, PipelineErrorEvent, PipelineEvent,
-    PipelineStatus, STATUS_EVENT, ScreenshotCopied, WATCH_INTERVAL,
+    COPIED_EVENT, ERROR_EVENT, HISTORY_LIMIT, Pipeline, PipelineConfig, PipelineErrorEvent,
+    PipelineEvent, PipelineStatus, STATUS_EVENT, ScreenshotCopied, WATCH_INTERVAL,
 };
 
 /// Folders Android phones save screenshots in: Pixel, Samsung and most
