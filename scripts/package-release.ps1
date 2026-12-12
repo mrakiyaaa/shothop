@@ -1,6 +1,7 @@
 # Collects a release from a finished `tauri build` into one folder:
 # the NSIS installer and its updater signature, a portable zip, latest.json
-# for the updater, SHA256SUMS.txt and release notes made from the commits.
+# for the updater (with the release notes the app shows), SHA256SUMS.txt and
+# release notes made from the tag message and the commits.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 [-OutDir release] [-Repo owner/name]
 #
@@ -70,11 +71,37 @@ To remove it, quit ShotHop from the tray and delete the folder.
     Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# 3. latest.json for tauri-plugin-updater.
+# 3. The changes since the previous tag, and the tag's own message (if it says
+#    more than "ShotHop <version>"). A message containing [critical] makes the
+#    update critical in the app: its banner can't be put off (docs/releasing.md).
+Push-Location $root
+try {
+    # The newest earlier release tag (git describe would fail, and stop the script, when there is none).
+    $previous = git tag --list "v*" --merged "HEAD^" --sort=-creatordate | Select-Object -First 1
+    $range = if ($previous) { "$previous..HEAD" } else { "HEAD" }
+    $commits = @(git log $range --no-merges --pretty=format:"- %s (%h)")
+    $subjects = @(git log $range --no-merges --pretty=format:"- %s")
+    # Empty for a lightweight tag or no tag (a local build).
+    $tagMessage = (git tag --list $tag --format="%(contents:body)") -join "`n"
+    $tagSubject = (git tag --list $tag --format="%(contents:subject)") -join " "
+    if ($tagSubject -and $tagSubject -ne "ShotHop $version") {
+        $tagMessage = ($tagSubject + "`n" + $tagMessage)
+    }
+    $tagMessage = $tagMessage.Trim()
+} finally {
+    Pop-Location
+}
+
+# 4. latest.json for tauri-plugin-updater. Its notes are what the app's
+#    "What's new" shows: plain text, newest message first.
+$appNotes = @()
+if ($tagMessage) { $appNotes += $tagMessage; $appNotes += "" }
+$appNotes += "Changes:"
+$appNotes += $subjects
 $signature = (Get-Content $sig -Raw).Trim()
 $latest = [ordered]@{
     version   = $version
-    notes     = "See https://github.com/$Repo/releases/tag/$tag"
+    notes     = ($appNotes -join "`n").Trim()
     pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     platforms = [ordered]@{
         "windows-x86_64" = [ordered]@{
@@ -85,28 +112,20 @@ $latest = [ordered]@{
 }
 Write-Utf8 (Join-Path $out "latest.json") ($latest | ConvertTo-Json -Depth 5)
 
-# 4. SHA-256 checksums of everything above.
+# 5. SHA-256 checksums of everything above.
 $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
     "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
 }
 Write-Utf8 (Join-Path $out "SHA256SUMS.txt") (($sums -join "`n") + "`n")
 
-# 5. Release notes from the commits since the previous tag.
-Push-Location $root
-try {
-    # The newest earlier release tag (git describe would fail, and stop the script, when there is none).
-    $previous = git tag --list "v*" --merged "HEAD^" --sort=-creatordate | Select-Object -First 1
-    $range = if ($previous) { "$previous..HEAD" } else { "HEAD" }
-    $commits = git log $range --no-merges --pretty=format:"- %s (%h)"
-} finally {
-    Pop-Location
-}
+# 6. Release notes for GitHub (the same message and changes, plus downloads and checksums).
 $signingNote = if ($Signed) { "The installer and app are code-signed." } else { "The installer isn't code-signed yet, so Windows SmartScreen may warn the first time: choose **More info > Run anyway**." }
 $since = if ($range -eq "HEAD") { "Everything so far" } else { "Changes since $previous" }
+$intro = if ($tagMessage) { "$tagMessage`n`n" } else { "" }
 $notes = @"
 ## ShotHop $version
 
-Copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi.
+$($intro)Copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi.
 
 ### Downloads
 - **$setupName**: installer for the current user (no admin rights needed). Recommended; updates itself.

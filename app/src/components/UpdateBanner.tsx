@@ -220,7 +220,7 @@ function WhatsNewDialog({ update, open, onOpenChange, onSkip, onOpenPage }: What
         ) : (
           <p className="text-sm text-muted-foreground">This release has no notes.</p>
         )}
-        <DialogFooter className="flex-wrap gap-2">
+        <DialogFooter className="flex-row flex-wrap justify-end gap-2">
           <Button variant="outline" size="sm" onClick={() => onOpenPage(update.version)}>
             Release page
           </Button>

@@ -165,7 +165,7 @@ export interface AppSettings {
   wifiReminder: boolean;
   /** The first-run wizard was finished or skipped. */
   setupDone: boolean;
-  /** Check for a newer ShotHop on start and once a day. */
+  /** Check for a newer ShotHop on start and every 6 hours. */
   checkUpdates: boolean;
 }
 
