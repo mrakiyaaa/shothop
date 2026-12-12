@@ -28,8 +28,13 @@ pub const ERROR_EVENT: &str = "pipeline-error";
 /// Tauri event sent when the [`PipelineStatus`] changes.
 pub const STATUS_EVENT: &str = "pipeline-status";
 
-/// Failed tries before ShotHop gives up on one screenshot.
+/// Failed tries before ShotHop gives up on a screenshot it pulled but
+/// couldn't decode, put on the clipboard or handle otherwise on this PC.
 pub const MAX_ATTEMPTS: u32 = 3;
+/// Failed pulls before ShotHop gives up on a screenshot. Higher than
+/// [`MAX_ATTEMPTS`] because a pull also fails when the cable is loose; the
+/// limit stops one unreadable file from blocking newer ones for ever.
+pub const MAX_PULL_ATTEMPTS: u32 = 10;
 
 /// Settings the pipeline reads on every tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,14 +407,20 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 Err(e) => {
                     let name = file_name(&info.path);
                     let attempts = self.add_attempt(serial, &info.path);
-                    let message = if attempts >= MAX_ATTEMPTS {
+                    let limit = if e.phone {
+                        MAX_PULL_ATTEMPTS
+                    } else {
+                        MAX_ATTEMPTS
+                    };
+                    let gave_up = attempts >= limit;
+                    let message = if gave_up {
                         self.mark_seen(serial, &info.path);
                         format!("{} ShotHop gave up on {name}.", e.message)
                     } else {
                         e.message
                     };
                     self.report(ErrorKind::File, Some(name), message);
-                    if e.phone {
+                    if e.phone && !gave_up {
                         // The phone has probably gone; the next tick tries again.
                         break;
                     }
@@ -1017,6 +1028,27 @@ mod tests {
         h.tick("A").await;
         assert_eq!(h.source.calls().2, pulls);
         assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn file_that_never_pulls_is_given_up_so_newer_ones_get_through() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "a_stuck.png"), 1);
+        h.add(&path(SHOTS, "b_next.png"), 2);
+        h.source.fail_next_pulls(MAX_PULL_ATTEMPTS);
+        for _ in 1..MAX_PULL_ATTEMPTS {
+            assert!(h.tick("A").await.is_empty());
+        }
+        // The last failure gives up on it and moves on to the next file.
+        assert_eq!(h.tick("A").await, ["b_next.png"]);
+        assert!(
+            h.errors()
+                .last()
+                .unwrap()
+                .ends_with("ShotHop gave up on a_stuck.png.")
+        );
+        assert!(h.tick("A").await.is_empty());
     }
 
     #[tokio::test]
