@@ -53,6 +53,8 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 7: on a PC without developer tools (and on Windows 10), install the beta: SmartScreen warns (unsigned) with "More info > Run anyway"; the install needs no admin; the uninstaller's "Delete the application data" box removes settings.
 - Phase 7: after a stable release is published, check a real update from GitHub end to end (only a local server was used).
 - Phase 7: optional code signing: add `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` secrets (docs/releasing.md).
+- Phase 7.1: after the first stable (non-pre-release) release is published, check the real update path from GitHub with an installed older copy: banner within 6 hours or at next start, tray "Update available (X)", one Windows notification (not repeated after a restart), What's new shows the notes, Update now shows progress, Restart now reopens the new version with settings kept. Only a local server was used (`scripts/e2e-updater.ps1`).
+- Phase 7.1: look at the update banner states at 125% and 150% scaling and in dark mode (rendered in `docs/screens/main-update-*.png` at 100% light only).
 
 ## Blocked
 - (none)
