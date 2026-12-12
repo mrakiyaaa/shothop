@@ -1,0 +1,57 @@
+# ShotHop: notes for Claude Code
+
+**ShotHop** is a Windows 10/11 tray app that copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi, ready for Ctrl+V. Free and open source (MIT), no accounts, no cloud, no telemetry. App identifier: `com.lakshitha.shothop`.
+
+The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_RUNBOOK.md). Read it before any phase work. Requirements: [`docs/requirements.md`](docs/requirements.md). Progress: [`docs/PROGRESS.md`](docs/PROGRESS.md). Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+## Monorepo layout
+
+| Path | What |
+| --- | --- |
+| `app/` | Tauri 2 desktop app: React + TypeScript + Vite UI |
+| `app/src/lib/api.ts` | Typed wrappers for every Tauri command (the UI's only door to Rust) |
+| `app/src-tauri/` | Rust core (crate `shothop`, lib `shothop_lib`) |
+| `app/src-tauri/src/adb/` | Everything that runs the bundled adb |
+| `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
+| `site/` | Astro landing page |
+| `scripts/` | PowerShell helper scripts |
+| `docs/` | Runbook, requirements, progress, decisions |
+
+pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `site`.
+
+## Commands (from the repo root)
+
+| Task | Command |
+| --- | --- |
+| Fetch adb (once, before any Rust build) | `pnpm fetch-adb` |
+| Run the app in dev | `pnpm dev` |
+| Run the site in dev | `pnpm dev:site` |
+| Build everything (release) | `pnpm build` |
+| Debug build of the app, no installer | `pnpm build:debug` |
+| Lint (tsc, ESLint, Prettier check) | `pnpm lint` |
+| UI tests (Vitest + Testing Library) | `pnpm test` |
+| Format | `pnpm format` |
+| Rust format / lint / test | `cd app/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Site build | `pnpm --filter site build` |
+
+The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb` first.
+
+## Architecture rules
+
+- The **Rust core owns all ADB, file and clipboard work.** The UI never runs processes or touches files.
+- The UI talks to Rust **only through typed Tauri commands and events**. Each command has a typed wrapper in `app/src/lib/api.ts` whose types mirror the Rust structs (`serde(rename_all = "camelCase")`).
+- Every adb call goes through `adb::sidecar` (the bundled sidecar, never a system adb) with a timeout; on timeout the process is killed.
+- Screenshot sources sit behind a **`ScreenshotSource` trait** so an iPhone source can be added in v2.
+- Command errors reach the UI as plain-English strings.
+- Logs never contain screenshots, file contents, user names or local paths.
+
+## Coding rules
+
+- Work on `develop`; ship each phase with a PR from `develop` into `master`. Conventional Commits (`feat(scope): ...`, `fix: ...`, `test: ...`, `ci: ...`, `docs: ...`), one logical change per commit.
+- Never force-push, rewrite `master`, use `--no-verify`, or delete `master`/`develop`.
+- Run every quality gate (runbook B5) before each push and merge.
+- No `unwrap()`/`expect()` outside tests (clippy warns, and warnings are errors).
+- Never weaken tests or lints to make them pass: no module-wide `#[allow(...)]`, no `@ts-ignore` or `eslint-disable` without a reason on the same line.
+- A fix to earlier code comes with a regression test.
+- Record every non-obvious choice in `docs/DECISIONS.md`.
+- Never commit secrets; keys live outside the repo.
