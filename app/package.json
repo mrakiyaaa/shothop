@@ -11,7 +11,8 @@
     "lint": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check .",
     "test": "vitest run",
     "format": "prettier --write .",
-    "screens": "node scripts/screens.mjs"
+    "screens": "node scripts/screens.mjs",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
