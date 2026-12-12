@@ -4,6 +4,7 @@ pub mod adb;
 mod commands;
 pub mod logging;
 pub mod screenshot;
+pub mod wifi;
 
 use std::sync::Arc;
 use std::time::Duration;
