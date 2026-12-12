@@ -77,5 +77,22 @@ jobs:
       - name: App debug build
         run: pnpm --filter app tauri build --debug --no-bundle
 
-      - name: Site build
-        run: pnpm --filter site build
+      # Next.js build cache (pnpm's store is cached by setup-node above).
+      - uses: actions/cache@v6
+        with:
+          path: web/.next/cache
+          key: nextjs-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ hashFiles('web/src/**', 'web/*.ts', 'web/*.mjs', 'web/package.json') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Landing page build
+        run: pnpm --filter web build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      # Smoke tests against next start, driving the runner's installed Google Chrome.
+      - name: Landing page smoke tests
+        run: pnpm --filter web e2e
+        env:
+          E2E_SKIP_BUILD: "1"
+          NEXT_TELEMETRY_DISABLED: "1"

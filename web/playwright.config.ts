@@ -21,7 +21,8 @@ export default defineConfig({
     { name: "dark", use: { colorScheme: "dark", viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
-    command: `pnpm build && pnpm exec next start -H 127.0.0.1 -p ${PORT}`,
+    // E2E_SKIP_BUILD=1 reuses an existing build (CI builds in its own step first).
+    command: `${process.env.E2E_SKIP_BUILD ? "" : "pnpm build && "}pnpm exec next start -H 127.0.0.1 -p ${PORT}`,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 600_000,

@@ -31,7 +31,8 @@ pnpm dev
    pnpm test
    cd app/src-tauri; cargo fmt --check; cargo clippy --all-targets -- -D warnings; cargo test; cd ../..
    pnpm --filter app tauri build --debug --no-bundle
-   pnpm --filter site build
+   pnpm --filter web build
+   pnpm --filter web e2e           # Playwright smoke tests (uses the installed Chrome)
    ```
 
 5. Open a pull request into `develop` and fill in the template, including which requirements (FR-xx in [docs/requirements.md](docs/requirements.md)) it touches.

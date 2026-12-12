@@ -27,12 +27,12 @@ pnpm fetch-adb      # downloads Android Platform-Tools into app/src-tauri/binari
 pnpm dev            # runs the app with hot reload
 ```
 
-Other commands: `pnpm lint`, `pnpm test`, `pnpm format`, `pnpm build`, and for the Rust core `cargo fmt`, `cargo clippy` and `cargo test` in `app/src-tauri`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Other commands: `pnpm dev:web` (landing page), `pnpm lint`, `pnpm test`, `pnpm format`, `pnpm build`, and for the Rust core `cargo fmt`, `cargo clippy` and `cargo test` in `app/src-tauri`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Repository layout
 
 - `app/`: the Tauri 2 desktop app (Rust core in `app/src-tauri`, React UI in `app/src`)
-- `site/`: the Astro landing page
+- `web/`: the landing page (Next.js, deployed on Vercel; see [docs/deploying-web.md](docs/deploying-web.md))
 - `scripts/`: helper scripts
 - `docs/`: requirements and project notes
 
