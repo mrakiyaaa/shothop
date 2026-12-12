@@ -8,7 +8,12 @@ build/
 coverage/
 app/src-tauri/target/
 app/src-tauri/gen/schemas/
-site/.astro/
+web/.next/
+web/out/
+web/next-env.d.ts
+web/test-results/
+web/playwright-report/
+web/.lighthouse/
 
 # Bundled adb (downloaded by scripts/fetch-adb.ps1, never committed)
 app/src-tauri/binaries/*

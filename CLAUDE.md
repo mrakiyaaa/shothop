@@ -32,12 +32,17 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src-tauri/src/bin/shothop-dev.rs` | Dev-only CLI, built with `--features dev-cli`: `shothop-dev watch --once --timeout 15`, `shothop-dev simulate --count 20`, `shothop-dev wifi cable`, `shothop-dev wifi drop-test --address IP:PORT` |
 | `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test), `log_export.rs` (export zip scanned for the real user name and home folder, read at run time) |
 | `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
-| `site/` | Astro landing page |
+| `web/` | Landing page: Next.js (App Router, Cache Components) + Tailwind v4 + shadcn/ui, deployed on Vercel (Root Directory `web`; the human connects it, see [`docs/deploying-web.md`](docs/deploying-web.md)) |
+| `web/src/config/brand.ts` | Name, links, colours (from the app's theme and icon) and `siteUrl()`; the only place to change them |
+| `web/src/lib/releases.ts` | GitHub Releases API: parse, pick the installer, `fetchReleases` (injectable fetch, null on any failure); `lib/github.ts` wraps it in `"use cache"` + `cacheLife("hours")` (ISR) and reads the optional `GITHUB_TOKEN` |
+| `web/src/lib/changelog.ts` | Small Markdown reader for release notes; `components/markdown.tsx` renders it as elements (never raw HTML) |
+| `web/src/app/` | Pages: `/`, `/setup`, `/privacy`, `/changelog`, plus `sitemap.ts`, `robots.ts`, `opengraph-image.tsx`, `icon.svg` (a copy of the app icon; a test keeps them equal) |
+| `web/e2e/` | Playwright smoke tests against `next build && next start` (system Chrome); `web/scripts/lighthouse.mjs` runs Lighthouse on Home and Setup |
 | `scripts/` | Helper scripts: `fetch-adb.ps1`, `version.mjs` (one app version), `package-release.ps1` (installer, portable zip, latest.json, checksums, notes), e2e and perf scripts |
 | `.github/workflows/release.yml` | On `v*` tags: build, optional code signing, draft GitHub Release. Checklist: [`docs/releasing.md`](docs/releasing.md) |
 | `docs/` | Runbook, requirements, progress, decisions |
 
-pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `site`.
+pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `web`.
 
 ## Commands (from the repo root)
 
@@ -45,14 +50,16 @@ pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `site`.
 | --- | --- |
 | Fetch adb (once, before any Rust build) | `pnpm fetch-adb` |
 | Run the app in dev | `pnpm dev` |
-| Run the site in dev | `pnpm dev:site` |
+| Run the landing page in dev | `pnpm dev:web` |
 | Build everything (release) | `pnpm build` |
 | Debug build of the app, no installer | `pnpm build:debug` |
-| Lint (tsc, ESLint, Prettier check) | `pnpm lint` |
-| UI tests (Vitest + Testing Library) | `pnpm test` |
+| Lint (tsc, ESLint, Prettier check; app and web) | `pnpm lint` |
+| UI tests (Vitest + Testing Library; app and web) | `pnpm test` |
 | Format | `pnpm format` |
 | Rust format / lint / test | `cd app/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
-| Site build | `pnpm --filter site build` |
+| Landing page lint / build | `pnpm --filter web lint && pnpm --filter web build` |
+| Landing page smoke tests (builds, starts `next start` on port 3100, system Chrome) | `pnpm --filter web e2e` |
+| Landing page Lighthouse (after `pnpm --filter web build`; 95+ in all four categories) | `pnpm --filter web lighthouse` |
 | Dev CLI lint / tests | `cd app/src-tauri && cargo clippy --all-targets --features dev-cli -- -D warnings && cargo test --features dev-cli --bin shothop-dev --bin fake-adb` |
 | Idle CPU/memory check (release build, simulated phone) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-idle.ps1 [-Seconds 120] [-SkipBuild]` |
 | Check / set the app version (source: `tauri.conf.json`) | `pnpm version:check` / `pnpm version:set 1.2.3` |
@@ -77,6 +84,7 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 - The webview has a strict CSP (`img-src 'self' data:`): images reach the UI as `data:` URLs from Rust, never as file paths.
 - Logs never contain screenshots, file contents, user names or local paths. Use `log::info!`/`warn!` (they go to `shothop.log`); every line also passes through `privacy::Redactor`, but don't rely on it: log error kinds, not error text. The webview has no `log:` permission.
 - Updates: the version lives in `tauri.conf.json` only (`pnpm version:set`). The updater is driven from Rust; the webview has no `updater:` permission. The banner (`UpdateBanner`) downloads only on Update now and installs only on Restart now; never restart without the user's click. Only the public key is in the repo; the private key lives in `%USERPROFILE%\.shothop-keys\` and the `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` secrets. Releases are drafts; never publish one.
+- Landing page (`web/`): every page is static or ISR (`"use cache"` with `cacheLife`); no analytics, tracking or cookies; the GitHub API is read only on the server, and every failure shows the Releases page link instead. The agent never deploys to or logs in to Vercel.
 - First run: `setupDone` in `settings.json` decides whether the window opens on the setup wizard. With `--minimized` the window stays hidden; the wizard waits for the first time the user opens it.
 
 ## Coding rules
