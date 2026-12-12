@@ -30,15 +30,6 @@ pub fn sidecar_path(exe_dir: &Path) -> PathBuf {
     exe_dir.join(format!("{SIDECAR_NAME}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Path of the sidecar next to the running executable.
-pub fn current_sidecar_path() -> Result<PathBuf, AdbError> {
-    let exe = std::env::current_exe().map_err(|e| AdbError::Spawn(e.to_string()))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| AdbError::Spawn("the app executable has no parent folder".into()))?;
-    Ok(sidecar_path(dir))
-}
-
 /// Output of a finished adb call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdbOutput {

@@ -73,8 +73,9 @@ try {
 
   # Refuse to bundle an adb.exe that isn't signed by Google.
   $sig = Get-AuthenticodeSignature (Join-Path $src 'adb.exe')
-  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Google LLC') {
-    throw "adb.exe signature check failed (status: $($sig.Status), signer: $($sig.SignerCertificate.Subject))"
+  $signer = if ($null -ne $sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '(none)' }
+  if ($sig.Status -ne 'Valid' -or $signer -notmatch 'O=Google LLC') {
+    throw "adb.exe signature check failed (status: $($sig.Status), signer: $signer)"
   }
 
   foreach ($name in $targets.Keys) {
