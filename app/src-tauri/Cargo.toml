@@ -17,6 +17,16 @@ default-run = "shothop"
 name = "shothop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Developer-only CLI that runs the screenshot pipeline headlessly. Built only
+# with `--features dev-cli`, so normal and installer builds leave it out.
+[[bin]]
+name = "shothop-dev"
+path = "src/bin/shothop-dev.rs"
+required-features = ["dev-cli"]
+
+[features]
+dev-cli = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -27,7 +37,12 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["process", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+tempfile = "3.27.0"
+dirs = "7.0.0"
+log = "0.4.35"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
@@ -46,3 +61,29 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Image decoding and PNG encoding (for the clipboard) are ~10x slower
+# unoptimised; optimise just those crates in dev builds so tests and
+# `shothop-dev` show realistic latency.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.arboard]
+opt-level = 3

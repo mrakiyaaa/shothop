@@ -1,4 +1,4 @@
-import type { Device, DeviceStatus } from "@/lib/api";
+import type { Device, DeviceStatus, PipelineStatus, ScreenshotCopied } from "@/lib/api";
 
 export function phone(overrides: Partial<Device> = {}): Device {
   return {
@@ -29,4 +29,22 @@ export function connected(device: Device = phone()): DeviceStatus {
     active: device,
     message: `Connected to ${device.model} over ${over}.`,
   });
+}
+
+export function copied(overrides: Partial<ScreenshotCopied> = {}): ScreenshotCopied {
+  return {
+    file: "Screenshot_20261212-101010.png",
+    localPath: "C:\\Pictures\\ShotHop\\Screenshot_20261212-101010.png",
+    time: Date.UTC(2026, 11, 12, 10, 10, 11),
+    device: "SM S918B",
+    serial: "R5CT1234ABC",
+    width: 1080,
+    height: 2400,
+    latencyMs: 640,
+    ...overrides,
+  };
+}
+
+export function pipelineStatus(overrides: Partial<PipelineStatus> = {}): PipelineStatus {
+  return { paused: false, lastCopied: null, lastError: null, ...overrides };
 }
