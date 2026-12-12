@@ -1,0 +1,456 @@
+//! `shothop-dev`: runs the screenshot pipeline without the app window.
+//! A developer tool for end-to-end tests and latency checks; it isn't part
+//! of the installer (built only with `--features dev-cli`).
+//!
+//! ```text
+//! shothop-dev watch [--once] [--timeout SECS] [--serial SERIAL] [--adb PATH]
+//!                   [--save-dir DIR | --no-save] [--folder PHONE_PATH]...
+//! shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]
+//! ```
+//!
+//! `watch --once` exits 0 after the first new screenshot reaches the
+//! clipboard and prints its latency. Exit codes: 0 done, 1 failed or timed
+//! out, 2 bad arguments.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use shothop_lib::adb::manager::POLL_INTERVAL;
+use shothop_lib::adb::{Adb, Device, DeviceManager, DeviceState, ProcessRunner, Transport};
+use shothop_lib::screenshot::save::default_save_dir;
+use shothop_lib::screenshot::sim::{MemoryClipboard, SimulatedSource, tagged_png};
+use shothop_lib::screenshot::{
+    AdbSource, ClipboardSink, DEFAULT_FOLDERS, Pipeline, PipelineConfig, PipelineEvent,
+    SystemClipboard, WATCH_INTERVAL,
+};
+use tokio::sync::mpsc;
+
+const USAGE: &str = "usage:
+  shothop-dev watch [--once] [--timeout SECS] [--serial SERIAL] [--adb PATH]
+                    [--save-dir DIR | --no-save] [--folder PHONE_PATH]...
+  shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]";
+
+#[derive(Debug, Default)]
+struct WatchArgs {
+    once: bool,
+    timeout: Option<Duration>,
+    serial: Option<String>,
+    adb: Option<PathBuf>,
+    save_dir: Option<PathBuf>,
+    no_save: bool,
+    folders: Vec<String>,
+}
+
+#[derive(Debug)]
+struct SimulateArgs {
+    count: u32,
+    width: u32,
+    height: u32,
+    memory_clipboard: bool,
+}
+
+#[derive(Debug)]
+enum Cmd {
+    Watch(WatchArgs),
+    Simulate(SimulateArgs),
+}
+
+fn parse_args(args: &[String]) -> Result<Cmd, String> {
+    let (cmd, rest) = args.split_first().ok_or("no command given")?;
+    let mut it = rest.iter();
+    let value = |flag: &str, it: &mut std::slice::Iter<'_, String>| {
+        it.next()
+            .cloned()
+            .ok_or_else(|| format!("{flag} needs a value"))
+    };
+    let number = |flag: &str, v: String| {
+        v.parse::<u32>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| format!("{flag} needs a positive whole number, not {v:?}"))
+    };
+    match cmd.as_str() {
+        "watch" => {
+            let mut w = WatchArgs::default();
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--once" => w.once = true,
+                    "--timeout" => {
+                        let secs = number(flag, value(flag, &mut it)?)?;
+                        w.timeout = Some(Duration::from_secs(u64::from(secs)));
+                    }
+                    "--serial" => w.serial = Some(value(flag, &mut it)?),
+                    "--adb" => w.adb = Some(value(flag, &mut it)?.into()),
+                    "--save-dir" => w.save_dir = Some(value(flag, &mut it)?.into()),
+                    "--no-save" => w.no_save = true,
+                    "--folder" => w.folders.push(value(flag, &mut it)?),
+                    other => return Err(format!("unknown option {other:?}")),
+                }
+            }
+            if w.no_save && w.save_dir.is_some() {
+                return Err("use either --save-dir or --no-save".into());
+            }
+            Ok(Cmd::Watch(w))
+        }
+        "simulate" => {
+            let mut s = SimulateArgs {
+                count: 20,
+                width: 1080,
+                height: 2400,
+                memory_clipboard: false,
+            };
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--count" => s.count = number(flag, value(flag, &mut it)?)?,
+                    "--width" => s.width = number(flag, value(flag, &mut it)?)?,
+                    "--height" => s.height = number(flag, value(flag, &mut it)?)?,
+                    "--memory-clipboard" => s.memory_clipboard = true,
+                    other => return Err(format!("unknown option {other:?}")),
+                }
+            }
+            Ok(Cmd::Simulate(s))
+        }
+        other => Err(format!("unknown command {other:?}")),
+    }
+}
+
+/// `--adb`, else the adb fetched into `binaries/`, else `adb.exe` next to this program.
+fn find_adb(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return Ok(path);
+    }
+    let fetched = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("binaries")
+        .join("adb-x86_64-pc-windows-msvc.exe");
+    if fetched.is_file() {
+        return Ok(fetched);
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("adb.exe")))
+        .filter(|p| p.is_file());
+    beside.ok_or_else(|| "can't find adb: run `pnpm fetch-adb` or pass --adb".into())
+}
+
+fn median(values: &mut [u64]) -> u64 {
+    values.sort_unstable();
+    match values.len() {
+        0 => 0,
+        n if n % 2 == 1 => values[n / 2],
+        n => (values[n / 2 - 1] + values[n / 2]) / 2,
+    }
+}
+
+fn percentile(values: &mut [u64], pct: usize) -> u64 {
+    values.sort_unstable();
+    if values.is_empty() {
+        return 0;
+    }
+    let index = (values.len() * pct).div_ceil(100).saturating_sub(1);
+    values[index.min(values.len() - 1)]
+}
+
+async fn watch(args: WatchArgs) -> ExitCode {
+    let adb_path = match find_adb(args.adb) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let adb = Adb::new(ProcessRunner::new(adb_path));
+    let devices = Arc::new(DeviceManager::new(adb.clone(), |_| {}));
+    let save_dir = if args.no_save {
+        None
+    } else {
+        args.save_dir.or_else(default_save_dir)
+    };
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<PipelineEvent>();
+    let pipeline = Arc::new(Pipeline::new(
+        AdbSource::new(adb),
+        SystemClipboard,
+        PipelineConfig::new(save_dir),
+        move |e: &PipelineEvent| {
+            let _ = tx.send(e.clone());
+        },
+    ));
+    if let Err(e) = pipeline.set_custom_folders(args.folders) {
+        eprintln!("error: {e}");
+        return ExitCode::from(2);
+    }
+
+    let device_task = tokio::spawn({
+        let devices = devices.clone();
+        async move { devices.run(POLL_INTERVAL).await }
+    });
+    let serial = args.serial;
+    let pipeline_task = tokio::spawn({
+        let pipeline = pipeline.clone();
+        let devices = devices.clone();
+        async move {
+            pipeline
+                .run(WATCH_INTERVAL, || {
+                    let status = devices.status();
+                    match &serial {
+                        Some(s) => status.devices.into_iter().find(|d| &d.serial == s),
+                        None => status.active,
+                    }
+                    .filter(|d| d.state == DeviceState::Device)
+                })
+                .await
+        }
+    });
+
+    let deadline = args.timeout.map(|t| tokio::time::Instant::now() + t);
+    let mut watching = false;
+    let code = loop {
+        let event = match deadline {
+            Some(d) => match tokio::time::timeout_at(d, rx.recv()).await {
+                Ok(e) => e,
+                Err(_) => {
+                    if watching {
+                        eprintln!("error: no new screenshot within the timeout");
+                    } else {
+                        eprintln!(
+                            "error: no phone ready within the timeout ({})",
+                            devices.status().message
+                        );
+                    }
+                    break ExitCode::from(1);
+                }
+            },
+            None => rx.recv().await,
+        };
+        match event {
+            Some(PipelineEvent::Watching { serial, existing }) => {
+                watching = true;
+                println!("ready: watching {serial} ({existing} files already there)");
+            }
+            Some(PipelineEvent::Copied(c)) => {
+                println!(
+                    "copied {} {}x{} latency_ms={}{}",
+                    c.file,
+                    c.width,
+                    c.height,
+                    c.latency_ms,
+                    c.local_path
+                        .map(|p| format!(" saved={p}"))
+                        .unwrap_or_default()
+                );
+                if args.once {
+                    break ExitCode::SUCCESS;
+                }
+            }
+            Some(PipelineEvent::Error(e)) => eprintln!("pipeline-error: {}", e.message),
+            Some(PipelineEvent::Status(_)) => {}
+            None => break ExitCode::from(1),
+        }
+    };
+
+    pipeline.stop().await;
+    devices.stop().await;
+    pipeline_task.abort();
+    device_task.abort();
+    code
+}
+
+/// Runs the real pipeline (real decode, clipboard and save) against a
+/// simulated phone with USB-like timing, and reports latencies.
+async fn simulate(args: SimulateArgs) -> ExitCode {
+    let clipboard: Arc<dyn ClipboardSink> = if args.memory_clipboard {
+        Arc::new(MemoryClipboard::new())
+    } else {
+        Arc::new(SystemClipboard)
+    };
+    match simulate_with(args, clipboard).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Lets a shared trait object be used as the pipeline's clipboard.
+struct SharedClipboard(Arc<dyn ClipboardSink>);
+
+impl ClipboardSink for SharedClipboard {
+    fn set_image(&self, image: &image::RgbaImage) -> Result<(), String> {
+        self.0.set_image(image)
+    }
+}
+
+async fn simulate_with(
+    args: SimulateArgs,
+    clipboard: Arc<dyn ClipboardSink>,
+) -> Result<(), String> {
+    // Rough USB 2 numbers: ~40 ms per adb round trip, ~25 MB/s for pulls.
+    let source = SimulatedSource::new();
+    source.set_timing(Duration::from_millis(40), 25_000_000);
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut config = PipelineConfig::new(Some(tmp.path().join("ShotHop")));
+    config.temp_root = Some(tmp.path().to_path_buf());
+    let (tx, mut rx) = mpsc::unbounded_channel::<PipelineEvent>();
+    let pipeline = Arc::new(Pipeline::new(
+        source.clone(),
+        SharedClipboard(clipboard),
+        config,
+        move |e: &PipelineEvent| {
+            let _ = tx.send(e.clone());
+        },
+    ));
+    let device = Device {
+        serial: "SIMULATED".into(),
+        state: DeviceState::Device,
+        transport: Transport::Usb,
+        model: Some("Simulated phone".into()),
+        product: None,
+    };
+    let task = tokio::spawn({
+        let pipeline = pipeline.clone();
+        async move {
+            pipeline
+                .run(WATCH_INTERVAL, move || Some(device.clone()))
+                .await
+        }
+    });
+
+    let folder = DEFAULT_FOLDERS[0];
+    let mut detect_to_clipboard = Vec::new();
+    let mut saved_to_clipboard = Vec::new();
+    // Wait for the first look.
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), rx.recv()).await {
+            Ok(Some(PipelineEvent::Watching { .. })) => break,
+            Ok(Some(_)) => continue,
+            _ => return Err("the pipeline never started watching".into()),
+        }
+    }
+    for i in 1..=args.count {
+        let png = tagged_png(args.width, args.height, i);
+        // Land at a different point of the 1 s watch cycle each time.
+        let offset = Duration::from_millis(u64::from(i * 373 % 1000));
+        tokio::time::sleep(offset).await;
+        let saved_at = Instant::now();
+        source.add(&format!("{folder}/Screenshot_sim_{i:04}.png"), png);
+        let copied = loop {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+                Ok(Some(PipelineEvent::Copied(c))) => break c,
+                Ok(Some(PipelineEvent::Error(e))) => return Err(e.message),
+                Ok(Some(_)) => continue,
+                _ => return Err(format!("screenshot {i} never reached the clipboard")),
+            }
+        };
+        let total = u64::try_from(saved_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        println!(
+            "sim {i}: {}x{} detection->clipboard {} ms, saved->clipboard {total} ms",
+            copied.width, copied.height, copied.latency_ms
+        );
+        detect_to_clipboard.push(copied.latency_ms);
+        saved_to_clipboard.push(total);
+    }
+    pipeline.stop().await;
+    task.abort();
+    println!(
+        "simulated {} screenshots of {}x{}: detection->clipboard median {} ms (p95 {} ms); \
+         saved->clipboard median {} ms (p95 {} ms)",
+        args.count,
+        args.width,
+        args.height,
+        median(&mut detect_to_clipboard.clone()),
+        percentile(&mut detect_to_clipboard, 95),
+        median(&mut saved_to_clipboard.clone()),
+        percentile(&mut saved_to_clipboard, 95),
+    );
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    shothop_lib::logging::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match parse_args(&args) {
+        Ok(Cmd::Watch(w)) => watch(w).await,
+        Ok(Cmd::Simulate(s)) => simulate(s).await,
+        Err(e) => {
+            eprintln!("error: {e}\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn parses_watch() {
+        let Cmd::Watch(w) = parse_args(&args(
+            "watch --once --timeout 15 --serial R5 --no-save --folder /sdcard/A --folder /sdcard/B",
+        ))
+        .unwrap() else {
+            panic!("not watch");
+        };
+        assert!(w.once && w.no_save);
+        assert_eq!(w.timeout, Some(Duration::from_secs(15)));
+        assert_eq!(w.serial.as_deref(), Some("R5"));
+        assert_eq!(w.folders, ["/sdcard/A", "/sdcard/B"]);
+    }
+
+    #[test]
+    fn rejects_bad_arguments() {
+        for bad in [
+            "",
+            "dance",
+            "watch --timeout",
+            "watch --timeout zero",
+            "watch --timeout 0",
+            "watch --save-dir C:/x --no-save",
+            "watch --bogus",
+            "simulate --count -1",
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn parses_simulate_defaults() {
+        let Cmd::Simulate(s) = parse_args(&args("simulate --count 5")).unwrap() else {
+            panic!("not simulate");
+        };
+        assert_eq!((s.count, s.width, s.height), (5, 1080, 2400));
+        assert!(!s.memory_clipboard);
+    }
+
+    #[test]
+    fn statistics() {
+        assert_eq!(median(&mut [5, 1, 3]), 3);
+        assert_eq!(median(&mut [4, 1, 3, 2]), 2);
+        assert_eq!(median(&mut []), 0);
+        let mut v: Vec<u64> = (1..=20).collect();
+        assert_eq!(percentile(&mut v, 95), 19);
+        assert_eq!(percentile(&mut [7], 95), 7);
+    }
+
+    #[tokio::test]
+    async fn simulate_reports_each_screenshot() {
+        let args = SimulateArgs {
+            count: 2,
+            width: 16,
+            height: 16,
+            memory_clipboard: true,
+        };
+        let clipboard = MemoryClipboard::new();
+        simulate_with(args, Arc::new(clipboard.clone()))
+            .await
+            .unwrap();
+        assert_eq!(clipboard.images().len(), 2);
+    }
+}
