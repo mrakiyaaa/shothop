@@ -28,7 +28,8 @@ export interface Device {
 }
 
 /** Mirrors `ConnectionState` in src-tauri/src/adb/manager.rs. */
-export type ConnectionState = "waiting" | "needs_authorization" | "connected" | "error";
+export type ConnectionState =
+  "waiting" | "needs_authorization" | "connected" | "reconnecting" | "error";
 
 /** Mirrors `DeviceStatus` in src-tauri/src/adb/manager.rs. */
 export interface DeviceStatus {
@@ -83,6 +84,64 @@ export const SCREENSHOT_COPIED_EVENT = "screenshot-copied";
 /** Sent when copying a screenshot goes wrong. */
 export const PIPELINE_ERROR_EVENT = "pipeline-error";
 
+/** Mirrors `ConnectionMode` in src-tauri/src/wifi/saved.rs. */
+export type ConnectionMode = "usb" | "wifi";
+
+/** Mirrors `PairMethod` in src-tauri/src/wifi/saved.rs. */
+export type PairMethod = "qr_code" | "pairing_code" | "cable" | "address";
+
+/** A phone ShotHop has connected to over Wi-Fi (mirrors `SavedPhone` in src-tauri/src/wifi/saved.rs). */
+export interface SavedPhone {
+  /** The phone's hardware serial. */
+  id: string;
+  model: string | null;
+  /** "ip:port" it was last connected at. */
+  lastAddress: string;
+  method: PairMethod;
+}
+
+/** Mirrors `PairingState` in src-tauri/src/wifi/manager.rs. */
+export type PairingState =
+  "idle" | "waiting_for_scan" | "pairing" | "connecting" | "needs_port" | "connected" | "failed";
+
+/** Mirrors `PairingStatus` in src-tauri/src/wifi/manager.rs. */
+export interface PairingStatus {
+  state: PairingState;
+  message: string;
+}
+
+/** Mirrors `Reconnecting` in src-tauri/src/wifi/manager.rs. */
+export interface Reconnecting {
+  name: string;
+  attempt: number;
+}
+
+/** Mirrors `WifiStatus` in src-tauri/src/wifi/manager.rs. */
+export interface WifiStatus {
+  mode: ConnectionMode;
+  /** Most recently used first. */
+  savedPhones: SavedPhone[];
+  /** Id of the saved phone ShotHop keeps connected over Wi-Fi. */
+  currentPhone: string | null;
+  reconnecting: Reconnecting | null;
+  pairing: PairingStatus;
+}
+
+/** Mirrors `QrPairing` in src-tauri/src/wifi/manager.rs. */
+export interface QrPairing {
+  /** The text in the QR code. */
+  payload: string;
+  /** The QR code as an SVG document. */
+  svg: string;
+}
+
+/** Mirrors `CodePairOutcome` in src-tauri/src/wifi/manager.rs. */
+export type CodePairOutcome =
+  { kind: "connected"; name: string } | { kind: "needs_connect_port"; host: string };
+
+/** Sent whenever the Wi-Fi status changes. */
+export const WIFI_STATUS_EVENT = "wifi-status";
+
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
 }
@@ -132,6 +191,56 @@ export function onScreenshotCopied(
 /** Calls `handler` for every pipeline error. */
 export function onPipelineError(handler: (error: PipelineError) => void): Promise<UnlistenFn> {
   return listen<PipelineError>(PIPELINE_ERROR_EVENT, (event) => handler(event.payload));
+}
+
+/** The Wi-Fi status: mode, saved phones, reconnecting and pairing progress. */
+export function getWifiStatus(): Promise<WifiStatus> {
+  return invoke<WifiStatus>("get_wifi_status");
+}
+
+/** Calls `handler` with every new Wi-Fi status. Resolves to a function that stops listening. */
+export function onWifiStatus(handler: (status: WifiStatus) => void): Promise<UnlistenFn> {
+  return listen<WifiStatus>(WIFI_STATUS_EVENT, (event) => handler(event.payload));
+}
+
+/** Makes a QR code and waits in the background for the phone to scan it. */
+export function startQrPairing(): Promise<QrPairing> {
+  return invoke<QrPairing>("start_qr_pairing");
+}
+
+/** Stops a pairing in progress. */
+export function cancelPairing(): Promise<WifiStatus> {
+  return invoke<WifiStatus>("cancel_pairing");
+}
+
+/** Pairs with the "ip:port" and 6-digit code shown on the phone, then connects. */
+export function pairWithCode(address: string, code: string): Promise<CodePairOutcome> {
+  return invoke<CodePairOutcome>("pair_with_code", { address, code });
+}
+
+/** Connects to a phone at "ip:port". Resolves to the phone's name. */
+export function connectWifi(address: string): Promise<string> {
+  return invoke<string>("connect_wifi", { address });
+}
+
+/** Sets up Wi-Fi through the USB cable. Resolves to the phone's name. */
+export function setupWifiWithCable(serial: string | null): Promise<string> {
+  return invoke<string>("setup_wifi_with_cable", { serial });
+}
+
+/** Connects to a saved phone now. Resolves to the phone's name. */
+export function connectSavedPhone(id: string): Promise<string> {
+  return invoke<string>("connect_saved_phone", { id });
+}
+
+/** Forgets a saved phone. */
+export function forgetPhone(id: string): Promise<WifiStatus> {
+  return invoke<WifiStatus>("forget_phone", { id });
+}
+
+/** Switches between USB and Wi-Fi. */
+export function setConnectionMode(mode: ConnectionMode): Promise<WifiStatus> {
+  return invoke<WifiStatus>("set_connection_mode", { mode });
 }
 
 /** The name to show for a phone. */

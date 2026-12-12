@@ -1,8 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import type { DeviceStatus, PipelineStatus } from "@/lib/api";
-import { connected, copied, phone, pipelineStatus, status } from "@/test/fixtures";
+import type { DeviceStatus, PipelineStatus, WifiStatus } from "@/lib/api";
+import {
+  connected,
+  copied,
+  phone,
+  pipelineStatus,
+  savedPhone,
+  status,
+  wifiStatus,
+} from "@/test/fixtures";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
@@ -26,7 +34,11 @@ const unlisten = vi.fn();
 
 /** Answers each command; a function value is called with the command's arguments. */
 function answer(custom: Record<string, unknown>) {
-  const replies: Record<string, unknown> = { get_pipeline_status: pipelineStatus(), ...custom };
+  const replies: Record<string, unknown> = {
+    get_pipeline_status: pipelineStatus(),
+    get_wifi_status: wifiStatus(),
+    ...custom,
+  };
   invoke.mockImplementation((command: string, args?: unknown) => {
     if (!(command in replies)) return Promise.reject(`unexpected command ${command}`);
     const reply = replies[command];
@@ -40,6 +52,10 @@ function emit(payload: DeviceStatus) {
 
 function emitPipeline(payload: PipelineStatus) {
   act(() => handlers["pipeline-status"]?.({ payload }));
+}
+
+function emitWifi(payload: WifiStatus) {
+  act(() => handlers["wifi-status"]?.({ payload }));
 }
 
 const version = { adb: "1.0.41", platformTools: "37.0.3-16887417" };
@@ -165,8 +181,8 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    // Both the device and the pipeline listeners stop.
-    expect(unlisten).toHaveBeenCalledTimes(2);
+    // The device, pipeline and Wi-Fi listeners all stop.
+    expect(unlisten).toHaveBeenCalledTimes(3);
   });
 
   it("shows the last copied screenshot and follows pipeline-status events", async () => {
@@ -230,5 +246,75 @@ describe("App", () => {
     expect(screen.getByTestId("pipeline-error")).toHaveTextContent(
       "Couldn't check the phone for new screenshots",
     );
+  });
+
+  it("follows wifi-status events and lists saved phones", async () => {
+    answer({ adb_version: version, get_status: status() });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    expect(screen.queryByTestId("saved-phones")).not.toBeInTheDocument();
+    emitWifi(wifiStatus({ savedPhones: [savedPhone()] }));
+    expect(screen.getByTestId("saved-phones")).toHaveTextContent("SM S918B");
+  });
+
+  it("switches to Wi-Fi and shows why it couldn't", async () => {
+    const setMode = vi.fn(() =>
+      Promise.reject(
+        "Pair your phone first: choose Pair over Wi-Fi, or plug it in with a USB cable.",
+      ),
+    );
+    answer({ adb_version: version, get_status: status(), set_connection_mode: setMode });
+    render(<App />);
+    const wifi = await screen.findByRole("button", { name: "Wi-Fi" });
+    await waitFor(() => expect(wifi).toBeEnabled());
+    fireEvent.click(wifi);
+    expect(await screen.findByTestId("wifi-error")).toHaveTextContent("Pair your phone first");
+    expect(setMode).toHaveBeenCalledWith({ mode: "wifi" });
+  });
+
+  it("switching mode takes the returned status", async () => {
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      set_connection_mode: wifiStatus({ mode: "wifi", savedPhones: [savedPhone()] }),
+    });
+    render(<App />);
+    const wifi = await screen.findByRole("button", { name: "Wi-Fi" });
+    await waitFor(() => expect(wifi).toBeEnabled());
+    fireEvent.click(wifi);
+    await waitFor(() => expect(wifi).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("saved-phones")).toBeInTheDocument();
+  });
+
+  it("connects and forgets saved phones", async () => {
+    const connect = vi.fn(() => Promise.resolve("SM S918B"));
+    const forget = vi.fn(() => Promise.resolve(wifiStatus()));
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_wifi_status: wifiStatus({ savedPhones: [savedPhone()] }),
+      connect_saved_phone: connect,
+      forget_phone: forget,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(connect).toHaveBeenCalledWith({ id: "R5CT1234ABC" }));
+    const forgetButton = screen.getByRole("button", { name: "Forget SM S918B" });
+    await waitFor(() => expect(forgetButton).toBeEnabled());
+    fireEvent.click(forgetButton);
+    await waitFor(() => expect(screen.queryByTestId("saved-phones")).not.toBeInTheDocument());
+  });
+
+  it("opens the Pair over Wi-Fi dialog", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      start_qr_pairing: { payload: "WIFI:T:ADB;S:a;P:b;;", svg: "<svg></svg>" },
+      cancel_pairing: wifiStatus(),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pair over Wi-Fi" }));
+    expect(await screen.findByRole("dialog", { name: "Pair over Wi-Fi" })).toBeInTheDocument();
+    expect(await screen.findByTestId("qr-code")).toBeInTheDocument();
   });
 });

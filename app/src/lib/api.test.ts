@@ -17,6 +17,17 @@ import {
   selectDevice,
   setPaused,
   transportLabel,
+  WIFI_STATUS_EVENT,
+  cancelPairing,
+  connectSavedPhone,
+  connectWifi,
+  forgetPhone,
+  getWifiStatus,
+  onWifiStatus,
+  pairWithCode,
+  setConnectionMode,
+  setupWifiWithCable,
+  startQrPairing,
 } from "./api";
 import { connected, copied, phone, pipelineStatus } from "@/test/fixtures";
 
@@ -113,5 +124,46 @@ describe("errorMessage", () => {
 
   it("falls back for unknown values", () => {
     expect(errorMessage({ code: 1 })).toBe("Unknown error");
+  });
+});
+
+describe("Wi-Fi wrappers", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+    listen.mockReset();
+  });
+
+  it("call the matching Rust commands with their arguments", async () => {
+    invoke.mockResolvedValue("ok");
+    await getWifiStatus();
+    await startQrPairing();
+    await cancelPairing();
+    await pairWithCode("192.168.1.20:37099", "123456");
+    await connectWifi("192.168.1.20:41235");
+    await setupWifiWithCable(null);
+    await connectSavedPhone("R5CT1");
+    await forgetPhone("R5CT1");
+    await setConnectionMode("wifi");
+    expect(invoke.mock.calls).toEqual([
+      ["get_wifi_status"],
+      ["start_qr_pairing"],
+      ["cancel_pairing"],
+      ["pair_with_code", { address: "192.168.1.20:37099", code: "123456" }],
+      ["connect_wifi", { address: "192.168.1.20:41235" }],
+      ["setup_wifi_with_cable", { serial: null }],
+      ["connect_saved_phone", { id: "R5CT1" }],
+      ["forget_phone", { id: "R5CT1" }],
+      ["set_connection_mode", { mode: "wifi" }],
+    ]);
+  });
+
+  it("listens to wifi-status", async () => {
+    listen.mockResolvedValue(() => undefined);
+    const handler = vi.fn();
+    await onWifiStatus(handler);
+    expect(listen.mock.calls[0][0]).toBe(WIFI_STATUS_EVENT);
+    const forward = listen.mock.calls[0][1] as (e: { payload: unknown }) => void;
+    forward({ payload: { mode: "usb" } });
+    expect(handler).toHaveBeenCalledWith({ mode: "usb" });
   });
 });

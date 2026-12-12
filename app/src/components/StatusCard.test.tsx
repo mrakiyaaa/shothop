@@ -92,4 +92,26 @@ describe("StatusCard", () => {
     expect(screen.getByTestId("status-title")).toHaveTextContent("adb isn't responding");
     expect(screen.getByRole("status")).toHaveTextContent("Trying again...");
   });
+
+  it("reconnecting: a Wi-Fi phone dropped", () => {
+    render(
+      <StatusCard
+        status={status({
+          state: "reconnecting",
+          message: "Reconnecting to SM S918B over Wi-Fi...",
+        })}
+      />,
+    );
+    expect(card()).toHaveAttribute("data-state", "reconnecting");
+    expect(screen.getByTestId("status-title")).toHaveTextContent("Reconnecting...");
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting to SM S918B over Wi-Fi...");
+  });
+
+  it("connected over Wi-Fi shows the Wi-Fi badge", () => {
+    render(
+      <StatusCard status={connected(phone({ serial: "192.168.1.20:5555", transport: "wifi" }))} />,
+    );
+    expect(screen.getByTestId("transport")).toHaveTextContent("Wi-Fi");
+    expect(screen.getByRole("status")).toHaveTextContent("Connected to SM S918B over Wi-Fi.");
+  });
 });
