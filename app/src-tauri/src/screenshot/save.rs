@@ -12,6 +12,40 @@ pub fn default_save_dir() -> Option<PathBuf> {
         .map(|pictures| pictures.join("ShotHop"))
 }
 
+/// Prefix of the temporary folders the pipeline pulls screenshots into.
+pub const TEMP_PREFIX: &str = "shothop-";
+
+/// Removes temporary folders a crashed run left in `root`: folders named
+/// `shothop-` plus random letters (see [`TEMP_PREFIX`]) older than `min_age`.
+/// Returns how many were removed. Errors are ignored: it's housekeeping.
+pub fn remove_stale_temp_dirs(root: &Path, min_age: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name.to_str().and_then(|n| n.strip_prefix(TEMP_PREFIX)) else {
+            continue;
+        };
+        // tempfile's random part: letters and digits only (so `shothop-e2e-...` is left alone).
+        if suffix.is_empty() || !suffix.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let old_enough = entry
+            .metadata()
+            .ok()
+            .filter(std::fs::Metadata::is_dir)
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= min_age);
+        if old_enough && std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Makes a phone file name safe for Windows: characters Windows forbids
 /// become `_`, trailing dots and spaces go, and reserved device names get a
 /// prefix.
@@ -122,6 +156,37 @@ mod tests {
         let dir = tmp.path().join("out");
         assert!(save_copy(&tmp.path().join("nope.png"), &dir, "x.png").is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn removes_only_stale_pipeline_temp_dirs() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["shothop-Ab12Cd", "shothop-e2e-123", "other", "shothop-"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        std::fs::write(root.path().join("shothop-file1"), b"x").unwrap();
+        // Too new: kept.
+        assert_eq!(
+            remove_stale_temp_dirs(root.path(), std::time::Duration::from_secs(3600)),
+            0
+        );
+        assert_eq!(
+            remove_stale_temp_dirs(root.path(), std::time::Duration::ZERO),
+            1
+        );
+        let mut left: Vec<String> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["other", "shothop-", "shothop-e2e-123", "shothop-file1"]
+        );
+        assert_eq!(
+            remove_stale_temp_dirs(&root.path().join("missing"), std::time::Duration::ZERO),
+            0
+        );
     }
 
     #[test]

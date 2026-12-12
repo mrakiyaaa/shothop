@@ -61,3 +61,29 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Image decoding and PNG encoding (for the clipboard) are ~10x slower
+# unoptimised; optimise just those crates in dev builds so tests and
+# `shothop-dev` show realistic latency.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.arboard]
+opt-level = 3

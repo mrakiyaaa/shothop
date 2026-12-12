@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::clipboard::ClipboardSink;
 use super::decode::decode_file;
 use super::listing::normalize_folder;
-use super::save::{sanitize_file_name, save_copy};
+use super::save::{TEMP_PREFIX, remove_stale_temp_dirs, sanitize_file_name, save_copy};
 use super::{
     DEFAULT_FOLDERS, FileInfo, ScreenshotSource, SourceError, file_name, is_image_path, parent,
 };
@@ -160,7 +160,14 @@ struct State {
     baselines: HashMap<String, Baseline>,
     status: PipelineStatus,
     error_kind: Option<ErrorKind>,
+    /// Failed folder checks in a row.
+    listing_failures: u32,
 }
+
+/// Failed folder checks in a row before the problem is shown. An unplugged
+/// phone fails one check before the device list catches up (it's polled
+/// every 1.5 s), and that shouldn't flash an error.
+pub const LISTING_FAILURES_BEFORE_ERROR: u32 = 2;
 
 /// Why copying one screenshot failed.
 struct CopyError {
@@ -199,6 +206,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 baselines: HashMap::new(),
                 status: PipelineStatus::default(),
                 error_kind: None,
+                listing_failures: 0,
             }),
             paused: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -291,9 +299,24 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         }));
     }
 
+    /// Counts a failed check of the phone; shows it from the second in a row.
+    fn listing_failed(&self, message: String) {
+        let failures = {
+            let mut state = self.state();
+            state.listing_failures += 1;
+            state.listing_failures
+        };
+        if failures >= LISTING_FAILURES_BEFORE_ERROR {
+            self.report(ErrorKind::Listing, None, message);
+        }
+    }
+
     /// Clears the current problem if it's of `kind`.
     fn clear_error(&self, kind: ErrorKind) {
         let mut state = self.state();
+        if kind == ErrorKind::Listing {
+            state.listing_failures = 0;
+        }
         if state.error_kind != Some(kind) {
             return;
         }
@@ -337,11 +360,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         let paths = match self.source.list(serial, &folders).await {
             Ok(paths) => paths,
             Err(e) => {
-                self.report(
-                    ErrorKind::Listing,
-                    None,
-                    format!("Couldn't check the phone for new screenshots: {e}"),
-                );
+                self.listing_failed(format!("Couldn't check the phone for new screenshots: {e}"));
                 return Vec::new();
             }
         };
@@ -363,11 +382,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         let ready = match self.wait_until_stable(serial, new).await {
             Ok(ready) => ready,
             Err(e) => {
-                self.report(
-                    ErrorKind::Listing,
-                    None,
-                    format!("Couldn't check a new screenshot on the phone: {e}"),
-                );
+                self.listing_failed(format!("Couldn't check a new screenshot on the phone: {e}"));
                 return Vec::new();
             }
         };
@@ -525,7 +540,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         };
         let temp_root = self.config().temp_root.unwrap_or_else(std::env::temp_dir);
         let tmp = tempfile::Builder::new()
-            .prefix("shothop-")
+            .prefix(TEMP_PREFIX)
             .tempdir_in(temp_root)
             .map_err(|e| local_error(format!("Couldn't make a temporary folder: {e}")))?;
         let local = tmp.path().join(sanitize_file_name(&name));
@@ -585,6 +600,17 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
 
     /// Ticks every `interval` with the phone `active` returns, until [`Pipeline::stop`].
     pub async fn run(&self, interval: Duration, active: impl Fn() -> Option<Device>) {
+        // Folders from a run that crashed mid-copy; an hour old so a second
+        // ShotHop (or shothop-dev) copying right now is never touched.
+        let temp_root = self.config().temp_root.unwrap_or_else(std::env::temp_dir);
+        let removed = tokio::task::spawn_blocking(move || {
+            remove_stale_temp_dirs(&temp_root, Duration::from_secs(3600))
+        })
+        .await
+        .unwrap_or(0);
+        if removed > 0 {
+            log::info!("removed {removed} temporary folders left by an earlier run");
+        }
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -973,10 +999,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_failed_check_while_unplugging_shows_no_error() {
+        let h = Harness::new();
+        h.tick("A").await;
+        // The phone is unplugged; the device list hasn't noticed yet.
+        h.source.set_connected(false);
+        h.tick("A").await;
+        // Now it has.
+        h.pipeline.tick(None).await;
+        assert!(h.errors().is_empty(), "{:?}", h.errors());
+        assert_eq!(h.pipeline.status().last_error, None);
+
+        // A failure, a success, a failure: never two in a row, so no error.
+        h.source.set_connected(true);
+        for _ in 0..3 {
+            h.source.fail_next_lists(1);
+            h.tick("A").await;
+            h.tick("A").await;
+        }
+        assert!(h.errors().is_empty(), "{:?}", h.errors());
+    }
+
+    #[tokio::test]
     async fn listing_error_clears_when_the_phone_goes_away() {
         let h = Harness::new();
         h.tick("A").await;
-        h.source.fail_next_lists(1);
+        h.source.fail_next_lists(2);
+        h.tick("A").await;
         h.tick("A").await;
         assert!(h.pipeline.status().last_error.is_some());
         h.pipeline.tick(None).await;

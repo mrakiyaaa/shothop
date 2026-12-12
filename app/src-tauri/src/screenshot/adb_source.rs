@@ -44,8 +44,14 @@ impl ScreenshotSource for AdbSource {
         let dest = dest.to_str().ok_or_else(|| {
             SourceError::Failed("the temporary folder path isn't valid text".into())
         })?;
-        self.adb.run_ok(&["-s", device, "pull", path, dest]).await?;
-        Ok(())
+        match self.adb.run_ok(&["-s", device, "pull", path, dest]).await {
+            Ok(_) => Ok(()),
+            // adb's messages can quote the local path, which contains the
+            // Windows user name; errors reach the UI and logs, so drop it.
+            Err(e) => Err(SourceError::Failed(
+                e.to_string().replace(dest, "the temporary file"),
+            )),
+        }
     }
 }
 
@@ -142,6 +148,26 @@ mod tests {
             calls.lock().unwrap()[0],
             ["-s", "SER", "pull", "/sdcard/A/x y.png", "C:/t/x y.png"]
         );
+    }
+
+    #[tokio::test]
+    async fn pull_errors_never_show_the_local_path() {
+        let (src, _) = source(
+            1,
+            "",
+            "adb: error: cannot create 'C:/Users/Jane Doe/AppData/Local/Temp/shothop-1/x.png': Permission denied",
+        );
+        let err = src
+            .pull(
+                "SER",
+                "/x.png",
+                Path::new("C:/Users/Jane Doe/AppData/Local/Temp/shothop-1/x.png"),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(!err.contains("Jane"), "{err}");
+        assert!(err.contains("cannot create 'the temporary file'"), "{err}");
     }
 
     #[tokio::test]
