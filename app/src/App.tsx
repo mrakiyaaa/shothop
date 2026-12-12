@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { type AdbVersion, errorMessage, getAdbVersion } from "./lib/api";
-import "./App.css";
+import { DevicePicker } from "@/components/DevicePicker";
+import { StatusCard } from "@/components/StatusCard";
+import { useDeviceStatus } from "@/hooks/useDeviceStatus";
+import { type AdbVersion, errorMessage, getAdbVersion } from "@/lib/api";
 
 type AdbState =
   { kind: "loading" } | { kind: "ready"; version: AdbVersion } | { kind: "error"; message: string };
@@ -11,6 +13,7 @@ function formatVersion(v: AdbVersion): string {
 
 function App() {
   const [adb, setAdb] = useState<AdbState>({ kind: "loading" });
+  const { status, error, select } = useDeviceStatus();
 
   useEffect(() => {
     let active = true;
@@ -18,28 +21,50 @@ function App() {
       .then((version) => {
         if (active) setAdb({ kind: "ready", version });
       })
-      .catch((error: unknown) => {
-        if (active) setAdb({ kind: "error", message: errorMessage(error) });
+      .catch((e: unknown) => {
+        if (active) setAdb({ kind: "error", message: errorMessage(e) });
       });
     return () => {
       active = false;
     };
   }, []);
 
+  const devices = status?.devices ?? [];
+
   return (
-    <main className="container">
-      <h1>ShotHop</h1>
-      <p className="tagline">Take a screenshot on your phone. Paste it on your PC.</p>
-      <p className="status" role="status" aria-live="polite">
+    <main className="flex min-h-screen flex-col gap-4 p-4">
+      <header>
+        <h1 className="text-2xl font-semibold">ShotHop</h1>
+        <p className="text-sm text-muted-foreground">
+          Take a screenshot on your phone. Paste it on your PC.
+        </p>
+      </header>
+
+      <StatusCard status={status} />
+
+      {devices.length > 1 && (
+        <DevicePicker
+          devices={devices}
+          activeSerial={status?.active?.serial ?? null}
+          onSelect={(serial) => void select(serial)}
+        />
+      )}
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      <footer className="mt-auto text-xs text-muted-foreground">
         {adb.kind === "loading" && "Checking the bundled adb..."}
         {adb.kind === "ready" && (
           <>
-            Bundled adb version{" "}
-            <strong data-testid="adb-version">{formatVersion(adb.version)}</strong>
+            Bundled adb <span data-testid="adb-version">{formatVersion(adb.version)}</span>
           </>
         )}
-        {adb.kind === "error" && <span className="error">Could not run adb: {adb.message}</span>}
-      </p>
+        {adb.kind === "error" && <span>Could not run adb: {adb.message}</span>}
+      </footer>
     </main>
   );
 }
