@@ -6,7 +6,14 @@
 //! shothop-dev watch [--once] [--timeout SECS] [--serial SERIAL] [--adb PATH]
 //!                   [--save-dir DIR | --no-save] [--folder PHONE_PATH]...
 //! shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]
+//! shothop-dev wifi cable [--serial USB_SERIAL] [--adb PATH]
+//! shothop-dev wifi drop-test --address IP:PORT [--timeout SECS] [--adb PATH]
 //! ```
+//!
+//! `wifi cable` runs the cable-once setup on the USB phone and prints
+//! `wifi-serial: IP:PORT`. `wifi drop-test` drops the Wi-Fi connection with
+//! `adb disconnect` and times how long ShotHop's reconnect takes (it fails
+//! past `--timeout`, 10 s by default).
 //!
 //! `watch --once` exits 0 after the first new screenshot reaches the
 //! clipboard and prints its latency. Exit codes: 0 done, 1 failed or timed
@@ -19,18 +26,24 @@ use std::time::{Duration, Instant};
 
 use shothop_lib::adb::manager::POLL_INTERVAL;
 use shothop_lib::adb::{Adb, Device, DeviceManager, DeviceState, ProcessRunner, Transport};
+use shothop_lib::screenshot::listing::valid_phone_id;
 use shothop_lib::screenshot::save::default_save_dir;
 use shothop_lib::screenshot::sim::{MemoryClipboard, SimulatedSource, tagged_png};
 use shothop_lib::screenshot::{
     AdbSource, ClipboardSink, DEFAULT_FOLDERS, Pipeline, PipelineConfig, PipelineEvent,
     SystemClipboard, WATCH_INTERVAL,
 };
+use shothop_lib::wifi::{
+    ConnectionMode, MemoryStore, PairMethod, SavedPhone, Timing, WifiManager, WifiSettings,
+};
 use tokio::sync::mpsc;
 
 const USAGE: &str = "usage:
   shothop-dev watch [--once] [--timeout SECS] [--serial SERIAL] [--adb PATH]
                     [--save-dir DIR | --no-save] [--folder PHONE_PATH]...
-  shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]";
+  shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]
+  shothop-dev wifi cable [--serial USB_SERIAL] [--adb PATH]
+  shothop-dev wifi drop-test --address IP:PORT [--timeout SECS] [--adb PATH]";
 
 #[derive(Debug, Default)]
 struct WatchArgs {
@@ -51,10 +64,23 @@ struct SimulateArgs {
     memory_clipboard: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum WifiAction {
+    Cable { serial: Option<String> },
+    DropTest { address: String, timeout: Duration },
+}
+
+#[derive(Debug)]
+struct WifiArgs {
+    action: WifiAction,
+    adb: Option<PathBuf>,
+}
+
 #[derive(Debug)]
 enum Cmd {
     Watch(WatchArgs),
     Simulate(SimulateArgs),
+    Wifi(WifiArgs),
 }
 
 fn parse_args(args: &[String]) -> Result<Cmd, String> {
@@ -111,6 +137,38 @@ fn parse_args(args: &[String]) -> Result<Cmd, String> {
                 }
             }
             Ok(Cmd::Simulate(s))
+        }
+        "wifi" => {
+            let action = it
+                .next()
+                .ok_or("wifi needs `cable` or `drop-test`")?
+                .clone();
+            let mut serial = None;
+            let mut address = None;
+            let mut timeout = Duration::from_secs(10);
+            let mut adb = None;
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--serial" if action == "cable" => serial = Some(value(flag, &mut it)?),
+                    "--address" if action == "drop-test" => {
+                        address = Some(value(flag, &mut it)?);
+                    }
+                    "--timeout" if action == "drop-test" => {
+                        timeout = Duration::from_secs(number(flag, value(flag, &mut it)?)?.into());
+                    }
+                    "--adb" => adb = Some(value(flag, &mut it)?.into()),
+                    other => return Err(format!("unknown option {other:?}")),
+                }
+            }
+            let action = match action.as_str() {
+                "cable" => WifiAction::Cable { serial },
+                "drop-test" => WifiAction::DropTest {
+                    address: address.ok_or("drop-test needs --address")?,
+                    timeout,
+                },
+                other => return Err(format!("unknown wifi action {other:?}")),
+            };
+            Ok(Cmd::Wifi(WifiArgs { action, adb }))
         }
         other => Err(format!("unknown command {other:?}")),
     }
@@ -368,6 +426,142 @@ async fn simulate_with(
     Ok(())
 }
 
+type DevWifi = WifiManager<Adb, MemoryStore, Arc<DeviceManager<Adb>>>;
+
+/// Runs the Wi-Fi flows against a real phone, through the app's `WifiManager`.
+async fn wifi(args: WifiArgs) -> ExitCode {
+    let adb_path = match find_adb(args.adb) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let adb = Adb::new(ProcessRunner::new(adb_path));
+    let devices = Arc::new(DeviceManager::new(adb.clone(), |_| {}));
+    if let Err(e) = devices.refresh().await {
+        eprintln!("error: {e}");
+        return ExitCode::from(1);
+    }
+    match args.action {
+        WifiAction::Cable { serial } => {
+            let manager: DevWifi = WifiManager::new(
+                adb,
+                MemoryStore::default(),
+                devices,
+                Timing::default(),
+                |_| {},
+            );
+            let started = Instant::now();
+            match manager.setup_with_cable(serial.as_deref()).await {
+                Ok(name) => {
+                    let address = manager
+                        .status()
+                        .saved_phones
+                        .first()
+                        .map(|p| p.last_address.clone())
+                        .unwrap_or_default();
+                    println!(
+                        "connected to {name} over Wi-Fi in {} ms",
+                        started.elapsed().as_millis()
+                    );
+                    println!("wifi-serial: {address}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        WifiAction::DropTest { address, timeout } => {
+            drop_test(adb, devices, &address, timeout).await
+        }
+    }
+}
+
+/// Whether `address` is listed and ready.
+fn ready(devices: &DeviceManager<Adb>, address: &str) -> bool {
+    devices
+        .status()
+        .devices
+        .iter()
+        .any(|d| d.serial == address && d.state == DeviceState::Device)
+}
+
+async fn drop_test(
+    adb: Adb,
+    devices: Arc<DeviceManager<Adb>>,
+    address: &str,
+    timeout: Duration,
+) -> ExitCode {
+    if !ready(&devices, address) {
+        eprintln!("error: {address} isn't connected and ready; run `shothop-dev wifi cable` first");
+        return ExitCode::from(1);
+    }
+    let id = adb
+        .run_ok(&["-s", address, "shell", "getprop ro.serialno"])
+        .await
+        .ok()
+        .and_then(|out| valid_phone_id(&out))
+        .unwrap_or_else(|| address.to_owned());
+    let settings = WifiSettings {
+        mode: ConnectionMode::Wifi,
+        phones: vec![SavedPhone {
+            id,
+            model: None,
+            last_address: address.to_owned(),
+            method: PairMethod::Address,
+        }],
+    };
+    let manager: Arc<DevWifi> = Arc::new(WifiManager::new(
+        adb.clone(),
+        MemoryStore::new(settings),
+        devices.clone(),
+        Timing::default(),
+        |_| {},
+    ));
+    let poll = tokio::spawn({
+        let devices = devices.clone();
+        async move { devices.run(POLL_INTERVAL).await }
+    });
+    let keep = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.run(Duration::from_secs(1)).await }
+    });
+
+    println!("dropping {address} with adb disconnect");
+    if let Err(e) = adb.run_ok(&["disconnect", address]).await {
+        eprintln!("error: adb disconnect failed: {e}");
+        return ExitCode::from(1);
+    }
+    let dropped = Instant::now();
+    // Wait until the drop shows, then for the reconnect.
+    let mut seen_gone = false;
+    let code = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let up = ready(&devices, address);
+        if !up {
+            seen_gone = true;
+        }
+        if up && seen_gone {
+            println!(
+                "reconnected in {} ms (limit {} s)",
+                dropped.elapsed().as_millis(),
+                timeout.as_secs()
+            );
+            break ExitCode::SUCCESS;
+        }
+        if dropped.elapsed() > timeout {
+            eprintln!("error: not reconnected within {} s", timeout.as_secs());
+            break ExitCode::from(1);
+        }
+    };
+    keep.abort();
+    poll.abort();
+    code
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     shothop_lib::logging::init();
@@ -375,6 +569,7 @@ async fn main() -> ExitCode {
     match parse_args(&args) {
         Ok(Cmd::Watch(w)) => watch(w).await,
         Ok(Cmd::Simulate(s)) => simulate(s).await,
+        Ok(Cmd::Wifi(w)) => wifi(w).await,
         Err(e) => {
             eprintln!("error: {e}\n{USAGE}");
             ExitCode::from(2)
@@ -415,6 +610,40 @@ mod tests {
             "watch --save-dir C:/x --no-save",
             "watch --bogus",
             "simulate --count -1",
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn parses_wifi() {
+        let Cmd::Wifi(w) = parse_args(&args("wifi cable --serial R5")).unwrap() else {
+            panic!("not wifi");
+        };
+        assert_eq!(
+            w.action,
+            WifiAction::Cable {
+                serial: Some("R5".into())
+            }
+        );
+        let Cmd::Wifi(w) =
+            parse_args(&args("wifi drop-test --address 10.0.0.2:5555 --timeout 8")).unwrap()
+        else {
+            panic!("not wifi");
+        };
+        assert_eq!(
+            w.action,
+            WifiAction::DropTest {
+                address: "10.0.0.2:5555".into(),
+                timeout: Duration::from_secs(8)
+            }
+        );
+        for bad in [
+            "wifi",
+            "wifi dance",
+            "wifi drop-test",
+            "wifi cable --address 1:2",
+            "wifi drop-test --address 1:2 --timeout x",
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?} should fail");
         }

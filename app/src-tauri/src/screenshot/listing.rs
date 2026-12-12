@@ -4,7 +4,7 @@
 //! call failed part-way (phone unplugged, adb error), so it's never mistaken
 //! for an empty folder.
 
-use super::{FileInfo, SourceError};
+use super::{FileInfo, Listing, SourceError};
 
 /// The last line of every script's output.
 pub const END_MARKER: &str = "__SHOTHOP_END__";
@@ -13,6 +13,22 @@ pub const END_MARKER: &str = "__SHOTHOP_END__";
 const FOLDER_PREFIX: char = '>';
 /// Says a folder exists but couldn't be read.
 const UNREADABLE_PREFIX: char = '!';
+/// Starts the first line of the listing: the phone's hardware serial.
+const PHONE_ID_PREFIX: char = '@';
+
+/// Hardware serials that many phones share, so they can't tell phones apart.
+const SHARED_SERIALS: [&str; 4] = ["unknown", "0123456789abcdef", "0123456789", "1234567890"];
+
+/// Checks a hardware serial (`ro.serialno`) is usable as a phone's identity:
+/// not empty, not a placeholder many phones share, printable ASCII only.
+pub fn valid_phone_id(id: &str) -> Option<String> {
+    let id = id.trim();
+    let usable = id.len() >= 4
+        && id.len() <= 64
+        && id.bytes().all(|b| b.is_ascii_graphic())
+        && !SHARED_SERIALS.contains(&id.to_ascii_lowercase().as_str());
+    usable.then(|| id.to_owned())
+}
 
 /// Checks a screenshot folder path and normalises it (no trailing `/`).
 /// Folders must be absolute phone paths without line breaks or NUL bytes.
@@ -38,25 +54,36 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// One script that lists every folder: a `>folder` line, then one file name
-/// per line. Missing folders print nothing; unreadable ones print `!folder`.
+/// One script that prints the phone's hardware serial (`@serial`), then
+/// lists every folder: a `>folder` line, then one file name per line.
+/// Missing folders print nothing; unreadable ones print `!folder`.
+///
+/// The hardware serial identifies the phone whatever its adb serial is
+/// (USB serial, `ip:port` that changes when Wi-Fi reconnects on a new port,
+/// or an mDNS name), so the screenshot baseline follows the phone.
 pub fn list_script(folders: &[String]) -> String {
     let quoted: Vec<String> = folders.iter().map(|f| shell_quote(f)).collect();
     format!(
-        "for d in {}; do if [ -d \"$d\" ]; then echo \"{FOLDER_PREFIX}$d\"; \
+        "echo \"{PHONE_ID_PREFIX}$(getprop ro.serialno 2>/dev/null)\"; for d in {}; do if [ -d \"$d\" ]; then echo \"{FOLDER_PREFIX}$d\"; \
          ls -1 \"$d\" || echo \"{UNREADABLE_PREFIX}$d\"; fi; done; echo {END_MARKER}",
         quoted.join(" ")
     )
 }
 
-/// Parses [`list_script`] output into full file paths.
-pub fn parse_list(output: &str) -> Result<Vec<String>, SourceError> {
+/// Parses [`list_script`] output into the phone's identity and full file paths.
+pub fn parse_list(output: &str) -> Result<Listing, SourceError> {
     let body = strip_marker(output)?;
     let mut folder: Option<&str> = None;
     let mut paths = Vec::new();
+    let mut phone_id = None;
     for line in body.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        if let Some(dir) = line.strip_prefix(FOLDER_PREFIX) {
+        if folder.is_none()
+            && let Some(id) = line.strip_prefix(PHONE_ID_PREFIX)
+        {
+            // Only before the first folder: a file name may start with `@`.
+            phone_id = valid_phone_id(id);
+        } else if let Some(dir) = line.strip_prefix(FOLDER_PREFIX) {
             folder = Some(dir);
         } else if let Some(dir) = line.strip_prefix(UNREADABLE_PREFIX) {
             return Err(SourceError::Failed(format!(
@@ -71,7 +98,7 @@ pub fn parse_list(output: &str) -> Result<Vec<String>, SourceError> {
             paths.push(format!("{dir}/{line}"));
         }
     }
-    Ok(paths)
+    Ok(Listing { phone_id, paths })
 }
 
 /// One script that prints `size mtime path` for each existing path.
@@ -130,23 +157,26 @@ mod tests {
             "/sdcard/Pictures/Screenshots",
             "/sdcard/It's mine",
         ]));
-        assert!(
-            script
-                .starts_with("for d in '/sdcard/Pictures/Screenshots' '/sdcard/It'\\''s mine'; do")
-        );
+        assert!(script.starts_with(
+            "echo \"@$(getprop ro.serialno 2>/dev/null)\"; \
+             for d in '/sdcard/Pictures/Screenshots' '/sdcard/It'\\''s mine'; do"
+        ));
         assert!(script.ends_with("echo __SHOTHOP_END__"));
     }
 
     #[test]
     fn parses_folders_and_files() {
-        let out = ">/sdcard/Pictures/Screenshots\r\n\
+        let out = "@R5CT1234ABC\r\n\
+                   >/sdcard/Pictures/Screenshots\r\n\
                    Screenshot_20261212-101010.png\r\n\
                    Screenshot 2.png\r\n\
                    >/sdcard/DCIM/Screenshots\r\n\
                    Screenshot_20261212_101011_com.app.jpg\r\n\
                    __SHOTHOP_END__\r\n";
+        let listing = parse_list(out).unwrap();
+        assert_eq!(listing.phone_id.as_deref(), Some("R5CT1234ABC"));
         assert_eq!(
-            parse_list(out).unwrap(),
+            listing.paths,
             [
                 "/sdcard/Pictures/Screenshots/Screenshot_20261212-101010.png",
                 "/sdcard/Pictures/Screenshots/Screenshot 2.png",
@@ -157,12 +187,36 @@ mod tests {
 
     #[test]
     fn missing_or_empty_folders_are_empty() {
-        assert!(parse_list("__SHOTHOP_END__\n").unwrap().is_empty());
+        assert!(parse_list("__SHOTHOP_END__\n").unwrap().paths.is_empty());
         assert!(
             parse_list(">/sdcard/Screenshots\n__SHOTHOP_END__")
                 .unwrap()
+                .paths
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn phone_id_is_read_only_before_the_first_folder() {
+        let out = "@\n>/sdcard/Screenshots\n@odd name.png\n__SHOTHOP_END__\n";
+        let listing = parse_list(out).unwrap();
+        assert_eq!(listing.phone_id, None);
+        assert_eq!(listing.paths, ["/sdcard/Screenshots/@odd name.png"]);
+    }
+
+    #[test]
+    fn shared_or_odd_serials_are_not_identities() {
+        assert_eq!(valid_phone_id(" HW1234 \r").as_deref(), Some("HW1234"));
+        for bad in [
+            "",
+            "unknown",
+            "0123456789ABCDEF",
+            "abc",
+            "has space",
+            "\u{e9}t\u{e9}12",
+        ] {
+            assert_eq!(valid_phone_id(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

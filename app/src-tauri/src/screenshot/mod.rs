@@ -41,6 +41,16 @@ pub struct FileInfo {
     pub mtime: i64,
 }
 
+/// What one look at the phone's folders found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listing {
+    /// The phone's own identity (its hardware serial), when it reports a
+    /// usable one. The same whether the phone is on USB or Wi-Fi.
+    pub phone_id: Option<String>,
+    /// Full paths of the files in the watched folders.
+    pub paths: Vec<String>,
+}
+
 /// Errors from the phone side.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SourceError {
@@ -61,13 +71,14 @@ impl From<crate::adb::AdbError> for SourceError {
 /// Where screenshots come from. All methods take the phone's id (the adb
 /// serial for Android).
 pub trait ScreenshotSource: Send + Sync + 'static {
-    /// Full paths of the files in `folders`, in one round trip. A missing
-    /// folder counts as empty; a failed call is an error, never an empty list.
+    /// The phone's identity and the full paths of the files in `folders`, in
+    /// one round trip. A missing folder counts as empty; a failed call is an
+    /// error, never an empty list.
     fn list(
         &self,
         device: &str,
         folders: &[String],
-    ) -> impl Future<Output = Result<Vec<String>, SourceError>> + Send;
+    ) -> impl Future<Output = Result<Listing, SourceError>> + Send;
 
     /// Size and modification time of each path, in one round trip. Files that
     /// no longer exist are left out.

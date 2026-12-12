@@ -1,4 +1,11 @@
-import type { Device, DeviceStatus, PipelineStatus, ScreenshotCopied } from "@/lib/api";
+import type {
+  Device,
+  DeviceStatus,
+  PipelineStatus,
+  SavedPhone,
+  ScreenshotCopied,
+  WifiStatus,
+} from "@/lib/api";
 
 export function phone(overrides: Partial<Device> = {}): Device {
   return {
@@ -47,4 +54,25 @@ export function copied(overrides: Partial<ScreenshotCopied> = {}): ScreenshotCop
 
 export function pipelineStatus(overrides: Partial<PipelineStatus> = {}): PipelineStatus {
   return { paused: false, lastCopied: null, lastError: null, ...overrides };
+}
+
+export function savedPhone(overrides: Partial<SavedPhone> = {}): SavedPhone {
+  return {
+    id: "R5CT1234ABC",
+    model: "SM S918B",
+    lastAddress: "192.168.1.20:41235",
+    method: "qr_code",
+    ...overrides,
+  };
+}
+
+export function wifiStatus(overrides: Partial<WifiStatus> = {}): WifiStatus {
+  return {
+    mode: "usb",
+    savedPhones: [],
+    currentPhone: null,
+    reconnecting: null,
+    pairing: { state: "idle", message: "" },
+    ...overrides,
+  };
 }

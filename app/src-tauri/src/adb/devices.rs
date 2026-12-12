@@ -96,6 +96,16 @@ fn parse_state(word: &str) -> Option<DeviceState> {
     }
 }
 
+/// The phone's hardware serial inside an mDNS service name such as
+/// `adb-R5CT1234ABC-AbCdEf._adb-tls-connect._tcp` (the instance name is
+/// `adb-<serial>-<random>`). `None` for other serials.
+pub fn serial_in_mdns_name(name: &str) -> Option<&str> {
+    let instance = name.split("._adb").next().unwrap_or(name);
+    let rest = instance.strip_prefix("adb-")?;
+    let (serial, random) = rest.rsplit_once('-')?;
+    (!serial.is_empty() && !random.is_empty()).then_some(serial)
+}
+
 /// Wi-Fi serials are `host:port` (`192.168.1.20:5555`, `[fe80::1]:5555`) or
 /// mDNS names (`adb-R58M12345-AbCdEf._adb-tls-connect._tcp`). Everything else
 /// (USB serials, `emulator-5554`) is treated as USB.
@@ -203,6 +213,21 @@ mod tests {
         assert_eq!(transport_of("odd:serial"), Transport::Usb);
         assert_eq!(transport_of(":5555"), Transport::Usb);
         assert_eq!(transport_of("host:"), Transport::Usb);
+    }
+
+    #[test]
+    fn serial_inside_mdns_names() {
+        assert_eq!(
+            serial_in_mdns_name("adb-R5CT1234ABC-AbCdEf._adb-tls-connect._tcp"),
+            Some("R5CT1234ABC")
+        );
+        assert_eq!(serial_in_mdns_name("adb-HW-1-2X3y4Z"), Some("HW-1"));
+        assert_eq!(
+            serial_in_mdns_name("studio-abc._adb-tls-pairing._tcp"),
+            None
+        );
+        assert_eq!(serial_in_mdns_name("adb--x"), None);
+        assert_eq!(serial_in_mdns_name("192.168.1.2:5555"), None);
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod adb;
 mod commands;
 pub mod logging;
 pub mod screenshot;
+pub mod wifi;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +18,14 @@ use screenshot::{
     AdbSource, COPIED_EVENT, ERROR_EVENT, Pipeline, PipelineConfig, PipelineEvent,
     STATUS_EVENT as PIPELINE_STATUS_EVENT, SystemClipboard, WATCH_INTERVAL,
 };
+use wifi::app::TauriStore;
+use wifi::{Timing, WIFI_STATUS_EVENT, WifiManager};
+
+/// How often the Wi-Fi manager checks that the Wi-Fi phone is still connected.
+const WIFI_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Wait before the first Wi-Fi check, so the adb server is up and the
+/// device list has been read once.
+const WIFI_START_DELAY: Duration = Duration::from_secs(2);
 
 /// Time allowed for `adb kill-server` when the app quits.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -27,6 +36,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_store::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let adb = Adb::new(SidecarRunner::new(handle.clone()));
@@ -44,9 +54,26 @@ pub fn run() {
                 PipelineConfig::new(default_save_dir()),
                 move |event| send_pipeline_event(&emitter, event),
             ));
+            let emitter = handle.clone();
+            let wifi: commands::AppWifi = Arc::new(WifiManager::new(
+                adb.clone(),
+                TauriStore::new(handle.clone()),
+                devices.clone(),
+                Timing::default(),
+                move |status| {
+                    if let Err(e) = emitter.emit(WIFI_STATUS_EVENT, status) {
+                        eprintln!("ShotHop could not send the Wi-Fi status to the window: {e}");
+                    }
+                },
+            ));
             app.manage(adb);
             app.manage(devices.clone());
             app.manage(pipeline.clone());
+            app.manage(wifi.clone());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(WIFI_START_DELAY).await;
+                wifi.run(WIFI_CHECK_INTERVAL).await
+            });
             let watched = devices.clone();
             tauri::async_runtime::spawn(async move { devices.run(POLL_INTERVAL).await });
             tauri::async_runtime::spawn(async move {
@@ -68,6 +95,15 @@ pub fn run() {
             commands::get_status,
             commands::get_pipeline_status,
             commands::set_paused,
+            commands::get_wifi_status,
+            commands::start_qr_pairing,
+            commands::cancel_pairing,
+            commands::pair_with_code,
+            commands::connect_wifi,
+            commands::setup_wifi_with_cable,
+            commands::connect_saved_phone,
+            commands::forget_phone,
+            commands::set_connection_mode,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -90,6 +126,9 @@ pub fn run() {
             let pipeline = handle
                 .try_state::<commands::AppPipeline>()
                 .map(|p| p.inner().clone());
+            let wifi = handle
+                .try_state::<commands::AppWifi>()
+                .map(|w| w.inner().clone());
             let result = tauri::async_runtime::block_on(async move {
                 // Let a copy in progress finish, and start no new adb calls.
                 if let Some(pipeline) = pipeline
@@ -98,6 +137,14 @@ pub fn run() {
                         .is_err()
                 {
                     eprintln!("ShotHop stopped waiting for a screenshot copy before quitting");
+                }
+                // End the Wi-Fi sessions (FR-23) and stop reconnecting.
+                if let Some(wifi) = wifi
+                    && tokio::time::timeout(SHUTDOWN_TIMEOUT, wifi.shutdown())
+                        .await
+                        .is_err()
+                {
+                    eprintln!("ShotHop stopped waiting for Wi-Fi to disconnect before quitting");
                 }
                 // Stop polling first: an `adb devices` after kill-server would restart the server.
                 if let Some(devices) = devices

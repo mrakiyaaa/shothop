@@ -1,4 +1,4 @@
-import { CircleAlert, Smartphone, Usb, Wifi } from "lucide-react";
+import { CircleAlert, Smartphone, Usb, Wifi, WifiOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { type ConnectionState, type DeviceStatus, deviceName, transportLabel } from "@/lib/api";
@@ -9,6 +9,7 @@ const DOT: Record<ConnectionState | "loading", string> = {
   waiting: "bg-muted-foreground/60",
   needs_authorization: "bg-amber-500",
   connected: "bg-emerald-500",
+  reconnecting: "bg-amber-500 motion-safe:animate-pulse",
   error: "bg-destructive",
 };
 
@@ -18,6 +19,8 @@ function title(status: DeviceStatus): string {
       return status.active ? deviceName(status.active) : "Connected";
     case "needs_authorization":
       return "Waiting for you to tap Allow";
+    case "reconnecting":
+      return "Reconnecting...";
     case "error":
       return "adb isn't responding";
     case "waiting":
@@ -29,7 +32,7 @@ function title(status: DeviceStatus): string {
 export function StatusCard({ status }: { status: DeviceStatus | null }) {
   const state = status?.state ?? "loading";
   const active = status?.active ?? null;
-  const Icon = state === "error" ? CircleAlert : Smartphone;
+  const Icon = state === "error" ? CircleAlert : state === "reconnecting" ? WifiOff : Smartphone;
 
   return (
     <Card data-testid="status-card" data-state={state}>

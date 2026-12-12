@@ -26,6 +26,8 @@ pub enum ConnectionState {
     NeedsAuthorization,
     /// The active phone is ready.
     Connected,
+    /// A Wi-Fi phone dropped and ShotHop is trying to reach it again.
+    Reconnecting,
     /// adb itself failed.
     Error,
 }
@@ -56,13 +58,32 @@ impl DeviceStatus {
 
     /// The status for a device list, honouring the user's choice of phone.
     pub fn from_devices(devices: Vec<Device>, preferred: Option<&str>) -> Self {
-        let active = pick_active(&devices, preferred).cloned();
-        let (state, message) = match &active {
-            None => (
+        Self::build(devices, preferred, Transport::Usb, None)
+    }
+
+    /// The status for a device list. `prefer` is the transport chosen in the
+    /// mode switch; `reconnecting` names a Wi-Fi phone ShotHop is trying to
+    /// reach again, shown while no other phone is ready.
+    pub fn build(
+        devices: Vec<Device>,
+        preferred: Option<&str>,
+        prefer: Transport,
+        reconnecting: Option<&str>,
+    ) -> Self {
+        let active = pick_active(&devices, preferred, prefer).cloned();
+        let ready = active
+            .as_ref()
+            .is_some_and(|d| d.state == DeviceState::Device);
+        let (state, message) = match (&active, reconnecting) {
+            (_, Some(name)) if !ready => (
+                ConnectionState::Reconnecting,
+                format!("Reconnecting to {name} over Wi-Fi..."),
+            ),
+            (None, _) => (
                 ConnectionState::Waiting,
                 "Plug in your phone with a USB cable and turn on USB debugging.".to_owned(),
             ),
-            Some(d) => describe(d),
+            (Some(d), _) => describe(d),
         };
         Self {
             state,
@@ -124,14 +145,19 @@ fn capitalize(s: &str) -> String {
 }
 
 /// Picks the active phone: the user's choice while it's connected, otherwise
-/// the first ready USB phone, then the first ready Wi-Fi phone, then the first
-/// USB phone in any state (so "tap Allow" can be shown), then the first phone.
-pub fn pick_active<'a>(devices: &'a [Device], preferred: Option<&str>) -> Option<&'a Device> {
+/// the first ready phone on the `prefer` transport (USB unless the user
+/// switched to Wi-Fi), then the first ready phone, then the first USB phone
+/// in any state (so "tap Allow" can be shown), then the first phone.
+pub fn pick_active<'a>(
+    devices: &'a [Device],
+    preferred: Option<&str>,
+    prefer: Transport,
+) -> Option<&'a Device> {
     let ready = |d: &&Device| d.state == DeviceState::Device;
     let usb = |d: &&Device| d.transport == Transport::Usb;
     preferred
         .and_then(|serial| devices.iter().find(|d| d.serial == serial))
-        .or_else(|| devices.iter().find(|d| ready(d) && usb(d)))
+        .or_else(|| devices.iter().find(|d| ready(d) && d.transport == prefer))
         .or_else(|| devices.iter().find(ready))
         .or_else(|| devices.iter().find(usb))
         .or_else(|| devices.first())
@@ -144,6 +170,21 @@ struct Inner {
     /// Serial the user picked. Kept while that phone is away, so it becomes
     /// active again when it comes back.
     preferred: Option<String>,
+    /// Transport chosen with the mode switch.
+    prefer: Transport,
+    /// Name of a Wi-Fi phone being reconnected.
+    reconnecting: Option<String>,
+}
+
+impl Inner {
+    fn build(&self, devices: Vec<Device>) -> DeviceStatus {
+        DeviceStatus::build(
+            devices,
+            self.preferred.as_deref(),
+            self.prefer,
+            self.reconnecting.as_deref(),
+        )
+    }
 }
 
 /// Keeps the current [`DeviceStatus`] and tells the listener whenever it changes.
@@ -164,6 +205,8 @@ impl<A: AdbApi> DeviceManager<A> {
             inner: Mutex::new(Inner {
                 status: DeviceStatus::starting(),
                 preferred: None,
+                prefer: Transport::Usb,
+                reconnecting: None,
             }),
             poll_lock: tokio::sync::Mutex::new(()),
             stopped: AtomicBool::new(false),
@@ -202,7 +245,7 @@ impl<A: AdbApi> DeviceManager<A> {
         let result = self.adb.devices().await;
         let inner = self.lock();
         let next = match &result {
-            Ok(devices) => DeviceStatus::from_devices(devices.clone(), inner.preferred.as_deref()),
+            Ok(devices) => inner.build(devices.clone()),
             Err(e) => DeviceStatus::from_error(e),
         };
         self.set(inner, next);
@@ -216,8 +259,34 @@ impl<A: AdbApi> DeviceManager<A> {
             return Err(AdbError::DeviceNotFound(serial.to_owned()));
         }
         inner.preferred = Some(serial.to_owned());
-        let next = DeviceStatus::from_devices(inner.status.devices.clone(), Some(serial));
+        let next = inner.build(inner.status.devices.clone());
         Ok(self.set(inner, next))
+    }
+
+    /// Recomputes the status from the last device list after a setting
+    /// changed. An adb error stays shown until the next poll.
+    fn rebuild(&self, change: impl FnOnce(&mut Inner)) -> DeviceStatus {
+        let mut inner = self.lock();
+        change(&mut inner);
+        if inner.status.state == ConnectionState::Error {
+            return inner.status.clone();
+        }
+        let next = inner.build(inner.status.devices.clone());
+        self.set(inner, next)
+    }
+
+    /// Shows "Reconnecting to <name>..." while no phone is ready, or stops showing it.
+    pub fn set_reconnecting(&self, name: Option<String>) -> DeviceStatus {
+        self.rebuild(|inner| inner.reconnecting = name)
+    }
+
+    /// Makes phones on `transport` win when picking the active phone, and
+    /// drops an earlier pick of a specific phone.
+    pub fn set_preferred_transport(&self, transport: Transport) -> DeviceStatus {
+        self.rebuild(|inner| {
+            inner.prefer = transport;
+            inner.preferred = None;
+        })
     }
 
     fn is_stopped(&self) -> bool {
@@ -672,15 +741,104 @@ mod tests {
 
     #[test]
     fn pick_active_order() {
+        let usb_first = Transport::Usb;
         let list = [unauthorized("U"), wifi("W:5555", "Pixel"), usb("A", "X")];
-        assert_eq!(pick_active(&list, None).unwrap().serial, "A");
-        assert_eq!(pick_active(&list[..2], None).unwrap().serial, "W:5555");
-        assert_eq!(pick_active(&list[..1], None).unwrap().serial, "U");
+        assert_eq!(pick_active(&list, None, usb_first).unwrap().serial, "A");
+        assert_eq!(
+            pick_active(&list[..2], None, usb_first).unwrap().serial,
+            "W:5555"
+        );
+        assert_eq!(
+            pick_active(&list[..1], None, usb_first).unwrap().serial,
+            "U"
+        );
         let wifi_only = [offline("W:5555", Transport::Wifi), unauthorized("U")];
-        assert_eq!(pick_active(&wifi_only, None).unwrap().serial, "U");
-        assert_eq!(pick_active(&list, Some("U")).unwrap().serial, "U");
-        assert_eq!(pick_active(&list, Some("gone")).unwrap().serial, "A");
-        assert_eq!(pick_active(&[], Some("gone")), None);
+        assert_eq!(
+            pick_active(&wifi_only, None, usb_first).unwrap().serial,
+            "U"
+        );
+        assert_eq!(
+            pick_active(&list, Some("U"), usb_first).unwrap().serial,
+            "U"
+        );
+        assert_eq!(
+            pick_active(&list, Some("gone"), usb_first).unwrap().serial,
+            "A"
+        );
+        assert_eq!(pick_active(&[], Some("gone"), usb_first), None);
+        // In Wi-Fi mode a ready Wi-Fi phone wins over USB.
+        assert_eq!(
+            pick_active(&list, None, Transport::Wifi).unwrap().serial,
+            "W:5555"
+        );
+        let wifi_offline = [offline("W:5555", Transport::Wifi), usb("A", "X")];
+        assert_eq!(
+            pick_active(&wifi_offline, None, Transport::Wifi)
+                .unwrap()
+                .serial,
+            "A"
+        );
+    }
+
+    #[tokio::test]
+    async fn reconnecting_shows_while_no_phone_is_ready() {
+        let (m, adb, events) = manager();
+        m.refresh().await.unwrap();
+        let s = m.set_reconnecting(Some("Pixel 8".into()));
+        assert_eq!(s.state, ConnectionState::Reconnecting);
+        assert_eq!(s.message, "Reconnecting to Pixel 8 over Wi-Fi...");
+        // Survives polls.
+        m.refresh().await.unwrap();
+        assert_eq!(m.status().state, ConnectionState::Reconnecting);
+        // A ready USB phone is used meanwhile.
+        adb.set(vec![usb("R5CT1", "SM S918B")]);
+        m.refresh().await.unwrap();
+        assert_eq!(m.status().state, ConnectionState::Connected);
+        adb.set(vec![]);
+        m.refresh().await.unwrap();
+        assert_eq!(m.status().state, ConnectionState::Reconnecting);
+        assert_eq!(m.set_reconnecting(None).state, ConnectionState::Waiting);
+        assert_eq!(
+            states(&events),
+            [
+                ConnectionState::Waiting,
+                ConnectionState::Reconnecting,
+                ConnectionState::Connected,
+                ConnectionState::Reconnecting,
+                ConnectionState::Waiting
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn preferred_transport_switches_the_active_phone() {
+        let (m, adb, _) = manager();
+        adb.set(vec![
+            usb("R5CT1", "SM S918B"),
+            wifi("10.0.0.2:5555", "SM S918B"),
+        ]);
+        m.refresh().await.unwrap();
+        assert_eq!(m.status().active.unwrap().serial, "R5CT1");
+        m.select("R5CT1").unwrap();
+        let s = m.set_preferred_transport(Transport::Wifi);
+        assert_eq!(s.active.unwrap().serial, "10.0.0.2:5555");
+        assert_eq!(s.message, "Connected to SM S918B over Wi-Fi.");
+        let s = m.set_preferred_transport(Transport::Usb);
+        assert_eq!(s.active.unwrap().serial, "R5CT1");
+    }
+
+    #[tokio::test]
+    async fn settings_changes_keep_an_adb_error_until_the_next_poll() {
+        let (m, adb, _) = manager();
+        adb.fail("gone");
+        let _ = m.refresh().await;
+        assert_eq!(
+            m.set_reconnecting(Some("X".into())).state,
+            ConnectionState::Error
+        );
+        adb.set(vec![]);
+        m.refresh().await.unwrap();
+        assert_eq!(m.status().state, ConnectionState::Reconnecting);
     }
 
     #[test]

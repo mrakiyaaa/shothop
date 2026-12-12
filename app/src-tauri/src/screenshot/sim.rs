@@ -10,7 +10,7 @@ use std::time::Duration;
 use image::{Rgba, RgbaImage};
 
 use super::clipboard::ClipboardSink;
-use super::{FileInfo, ScreenshotSource, SourceError, parent};
+use super::{FileInfo, Listing, ScreenshotSource, SourceError, parent};
 
 #[derive(Debug, Clone)]
 struct SimFile {
@@ -35,6 +35,8 @@ struct SimState {
     call_delay: Duration,
     /// Simulated transfer speed in bytes per second (0 = instant).
     pull_speed: u64,
+    /// The hardware serial the phone reports, if any.
+    phone_id: Option<String>,
 }
 
 /// A fake phone whose files the test controls. Cheap to clone; clones share
@@ -51,6 +53,11 @@ impl SimulatedSource {
 
     fn lock(&self) -> MutexGuard<'_, SimState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Sets the hardware serial the phone reports in listings.
+    pub fn set_phone_id(&self, id: Option<&str>) {
+        self.lock().phone_id = id.map(str::to_owned);
     }
 
     /// Makes every call take `delay` (like an adb round trip) and pulls move
@@ -134,7 +141,7 @@ fn disconnected() -> SourceError {
 }
 
 impl ScreenshotSource for SimulatedSource {
-    async fn list(&self, _device: &str, folders: &[String]) -> Result<Vec<String>, SourceError> {
+    async fn list(&self, _device: &str, folders: &[String]) -> Result<Listing, SourceError> {
         self.delay(Duration::ZERO).await;
         let mut s = self.lock();
         s.list_calls += 1;
@@ -145,11 +152,16 @@ impl ScreenshotSource for SimulatedSource {
             s.fail_lists -= 1;
             return Err(SourceError::Failed("the phone's answer was cut off".into()));
         }
-        Ok(s.files
+        let paths = s
+            .files
             .keys()
             .filter(|path| folders.iter().any(|f| f == parent(path)))
             .cloned()
-            .collect())
+            .collect();
+        Ok(Listing {
+            phone_id: s.phone_id.clone(),
+            paths,
+        })
     }
 
     async fn stat(&self, _device: &str, paths: &[String]) -> Result<Vec<FileInfo>, SourceError> {
@@ -303,7 +315,11 @@ mod tests {
         src.add("/b/2.png", vec![2]);
         src.add("/a/sub/3.png", vec![3]);
         let listed = src.list("S", &["/a".to_owned()]).await.unwrap();
-        assert_eq!(listed, ["/a/1.png"]);
+        assert_eq!(listed.paths, ["/a/1.png"]);
+        assert_eq!(listed.phone_id, None);
+        src.set_phone_id(Some("SIM123"));
+        let listed = src.list("S", &["/a".to_owned()]).await.unwrap();
+        assert_eq!(listed.phone_id.as_deref(), Some("SIM123"));
     }
 
     #[tokio::test]
