@@ -1,6 +1,6 @@
 [package]
 name = "shothop"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 description = "Copies every new Android screenshot to the Windows clipboard"
 authors = ["Akila Lakshitha"]
 license = "MIT"

@@ -1,6 +1,6 @@
 {
   "name": "shothop",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.1",
   "private": true,
   "description": "Copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi",
   "license": "MIT",
@@ -14,7 +14,9 @@
     "lint": "pnpm --filter app --filter site lint",
     "test": "pnpm --filter app test",
     "format": "pnpm --filter app --filter site format",
-    "fetch-adb": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-adb.ps1"
+    "fetch-adb": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-adb.ps1",
+    "version:check": "node scripts/version.mjs check",
+    "version:set": "node scripts/version.mjs set"
   },
   "devEngines": {
     "packageManager": {
