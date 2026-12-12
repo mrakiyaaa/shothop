@@ -38,6 +38,8 @@ pub enum AdbError {
     Parse(String),
     #[error("that phone ({0}) is no longer connected")]
     DeviceNotFound(String),
+    #[error("ShotHop is shutting down")]
+    Stopped,
 }
 
 /// Commands return errors to the UI as plain strings.

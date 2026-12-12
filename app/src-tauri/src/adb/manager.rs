@@ -1,6 +1,7 @@
 //! `DeviceManager`: polls adb for phones, picks the active one and reports a
 //! plain-English status to the UI.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -151,6 +152,8 @@ pub struct DeviceManager<A> {
     inner: Mutex<Inner>,
     /// Serializes polls so results are applied in order.
     poll_lock: tokio::sync::Mutex<()>,
+    /// Set by [`DeviceManager::stop`]; no adb call starts once it's set.
+    stopped: AtomicBool,
     listener: Listener,
 }
 
@@ -163,6 +166,7 @@ impl<A: AdbApi> DeviceManager<A> {
                 preferred: None,
             }),
             poll_lock: tokio::sync::Mutex::new(()),
+            stopped: AtomicBool::new(false),
             listener: Box::new(listener),
         }
     }
@@ -192,6 +196,9 @@ impl<A: AdbApi> DeviceManager<A> {
     /// Asks adb for the device list now and updates the status.
     pub async fn refresh(&self) -> Result<Vec<Device>, AdbError> {
         let _poll = self.poll_lock.lock().await;
+        if self.is_stopped() {
+            return Err(AdbError::Stopped);
+        }
         let result = self.adb.devices().await;
         let inner = self.lock();
         let next = match &result {
@@ -213,20 +220,41 @@ impl<A: AdbApi> DeviceManager<A> {
         Ok(self.set(inner, next))
     }
 
-    /// Starts the adb server, then polls every `interval` forever.
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// Starts the adb server, then polls every `interval` until [`DeviceManager::stop`].
     pub async fn run(&self, interval: Duration) {
-        if let Err(e) = self.adb.start_server().await {
-            // Shown to the user; the polls below keep retrying (`adb devices` starts the server too).
-            let inner = self.lock();
-            self.set(inner, DeviceStatus::from_error(&e));
+        {
+            let _poll = self.poll_lock.lock().await;
+            if self.is_stopped() {
+                return;
+            }
+            if let Err(e) = self.adb.start_server().await {
+                // Shown to the user; the polls below keep retrying (`adb devices` starts the server too).
+                let inner = self.lock();
+                self.set(inner, DeviceStatus::from_error(&e));
+            }
         }
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
+            if self.is_stopped() {
+                return;
+            }
             // A failed poll is already reflected in the status (state `error`).
             let _ = self.refresh().await;
         }
+    }
+
+    /// Stops polling for good and waits for a poll in progress to finish, so
+    /// no adb call starts after this returns. Call it before stopping the adb
+    /// server: a later `adb devices` would start the server again.
+    pub async fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let _poll = self.poll_lock.lock().await;
     }
 }
 
@@ -575,6 +603,71 @@ mod tests {
             [ConnectionState::Error, ConnectionState::NeedsAuthorization]
         );
         task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_ends_polling_and_blocks_later_adb_calls() {
+        let (m, adb, _) = manager();
+        let task = tokio::spawn({
+            let m = m.clone();
+            async move { m.run(POLL_INTERVAL).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(adb.device_calls.load(Ordering::SeqCst), 1);
+
+        m.stop().await;
+        let err = m.refresh().await.unwrap_err();
+        assert!(matches!(err, AdbError::Stopped), "{err:?}");
+
+        tokio::time::sleep(POLL_INTERVAL * 3).await;
+        assert!(task.is_finished(), "the poll loop should end after stop");
+        assert_eq!(adb.device_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn run_after_stop_never_starts_the_server() {
+        let (m, adb, _) = manager();
+        m.stop().await;
+        m.run(POLL_INTERVAL).await;
+        assert_eq!(adb.start_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(adb.device_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn stop_waits_for_a_poll_in_progress() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let calls = Arc::new(AtomicUsize::new(0));
+        struct SlowAdb(Arc<tokio::sync::Notify>, Arc<AtomicUsize>);
+        impl AdbApi for SlowAdb {
+            async fn start_server(&self) -> Result<(), AdbError> {
+                Ok(())
+            }
+            async fn devices(&self) -> Result<Vec<Device>, AdbError> {
+                self.0.notified().await;
+                self.1.fetch_add(1, Ordering::SeqCst);
+                Ok(vec![])
+            }
+        }
+        let m = Arc::new(DeviceManager::new(
+            SlowAdb(gate.clone(), calls.clone()),
+            |_| {},
+        ));
+        let poll = tokio::spawn({
+            let m = m.clone();
+            async move { m.refresh().await }
+        });
+        tokio::task::yield_now().await;
+        let stop = tokio::spawn({
+            let m = m.clone();
+            async move { m.stop().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!stop.is_finished(), "stop must wait for the running poll");
+
+        gate.notify_one();
+        stop.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(poll.await.unwrap().is_ok());
     }
 
     #[test]

@@ -87,19 +87,6 @@ pub async fn run(app: &AppHandle, args: &[&str], timeout: Duration) -> Result<Ad
     }
 }
 
-/// Runs adb and fails unless it exits with code 0.
-pub async fn run_ok(app: &AppHandle, args: &[&str], timeout: Duration) -> Result<String, AdbError> {
-    let out = run(app, args, timeout).await?;
-    if out.code == Some(0) {
-        Ok(out.stdout)
-    } else {
-        Err(AdbError::Failed {
-            code: out.code,
-            stderr: out.stderr.trim().to_owned(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

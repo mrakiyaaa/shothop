@@ -55,7 +55,21 @@ pub fn run() {
             // Stop the adb server we started, so no adb.exe outlives the app
             // (a running adb.exe would also block updates and uninstalls).
             let adb = adb.inner().clone().with_timeout(SHUTDOWN_TIMEOUT);
-            if let Err(e) = tauri::async_runtime::block_on(adb.kill_server()) {
+            let devices = handle
+                .try_state::<commands::AppDevices>()
+                .map(|d| d.inner().clone());
+            let result = tauri::async_runtime::block_on(async move {
+                // Stop polling first: an `adb devices` after kill-server would restart the server.
+                if let Some(devices) = devices
+                    && tokio::time::timeout(SHUTDOWN_TIMEOUT, devices.stop())
+                        .await
+                        .is_err()
+                {
+                    eprintln!("ShotHop stopped waiting for a slow adb call before quitting");
+                }
+                adb.kill_server().await
+            });
+            if let Err(e) = result {
                 eprintln!("ShotHop could not stop the adb server: {e}");
             }
         }
