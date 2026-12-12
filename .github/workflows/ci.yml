@@ -62,14 +62,14 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test
 
-      # shothop-dev is built only with the dev-cli feature, so the gates above skip it.
+      # shothop-dev and fake-adb are built only with the dev-cli feature, so the gates above skip them.
       - name: Dev CLI lint
         working-directory: app/src-tauri
         run: cargo clippy --all-targets --features dev-cli -- -D warnings
 
       - name: Dev CLI tests
         working-directory: app/src-tauri
-        run: cargo test --features dev-cli --bin shothop-dev
+        run: cargo test --features dev-cli --bin shothop-dev --bin fake-adb
 
       - name: App debug build
         run: pnpm --filter app tauri build --debug --no-bundle

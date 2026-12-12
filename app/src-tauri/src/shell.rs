@@ -191,8 +191,14 @@ impl AppTray {
         }
         let view = {
             let mut inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
+            let before = tray_view(&inputs);
             change(&mut inputs);
-            tray_view(&inputs)
+            let after = tray_view(&inputs);
+            if after == before {
+                // The device list is sent every poll; most change nothing here.
+                return;
+            }
+            after
         };
         let handle = app.clone();
         let posted = app.run_on_main_thread(move || {

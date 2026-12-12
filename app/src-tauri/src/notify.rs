@@ -2,7 +2,9 @@
 //! with a preview, and a short sound. Each can be turned off.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::screenshot::ScreenshotCopied;
 
@@ -51,6 +53,37 @@ pub fn chime_samples(rate: u32) -> Vec<f32> {
     samples
 }
 
+/// Shortest time between two announcements. A burst of screenshots (taken
+/// while the phone was away) gets one notification and one chime, not one
+/// per screenshot.
+pub const MIN_GAP: Duration = Duration::from_millis(1500);
+
+/// Lets an announcement through at most once per `gap`.
+#[derive(Debug)]
+pub struct RateLimit {
+    gap: Duration,
+    last: Mutex<Option<Instant>>,
+}
+
+impl RateLimit {
+    pub fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            last: Mutex::new(None),
+        }
+    }
+
+    /// Whether an announcement at `now` may go ahead (and records it if so).
+    pub fn allow(&self, now: Instant) -> bool {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|t| now.saturating_duration_since(t) < self.gap) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+}
+
 /// Shows notifications and plays the sound, as the settings say.
 #[derive(Debug)]
 pub struct Notifier {
@@ -58,6 +91,7 @@ pub struct Notifier {
     sound: AtomicBool,
     /// The app's identifier, used as the notification's sender once installed.
     app_id: String,
+    limit: RateLimit,
 }
 
 impl Notifier {
@@ -66,6 +100,7 @@ impl Notifier {
             notifications: AtomicBool::new(true),
             sound: AtomicBool::new(true),
             app_id: app_id.into(),
+            limit: RateLimit::new(MIN_GAP),
         }
     }
 
@@ -86,6 +121,9 @@ impl Notifier {
     /// background threads, and failures are only logged.
     pub fn copied(&self, copied: &ScreenshotCopied, preview: Option<PathBuf>) {
         let (notifications, sound) = self.enabled();
+        if !(notifications || sound) || !self.limit.allow(Instant::now()) {
+            return;
+        }
         if notifications {
             let (title, body) = notification_text(copied);
             let app_id = self.app_id.clone();
@@ -226,6 +264,18 @@ mod tests {
         // Both off: nothing is started (and nothing to fail).
         n.set_enabled(false, false);
         n.copied(&copied(), None);
+    }
+
+    #[test]
+    fn bursts_are_announced_once() {
+        let limit = RateLimit::new(Duration::from_millis(1500));
+        let t0 = Instant::now();
+        assert!(limit.allow(t0));
+        assert!(!limit.allow(t0 + Duration::from_millis(10)));
+        assert!(!limit.allow(t0 + Duration::from_millis(1499)));
+        assert!(limit.allow(t0 + Duration::from_millis(1500)));
+        // A clock that seems to go backwards doesn't let one through.
+        assert!(!limit.allow(t0));
     }
 
     #[test]

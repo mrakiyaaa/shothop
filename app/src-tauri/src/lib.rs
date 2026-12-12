@@ -42,8 +42,11 @@ pub fn run() {
     logging::init();
     let app = tauri::Builder::default()
         // First, so a second launch hands over before anything else starts.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            shell::show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second start from the Windows sign-in entry stays in the tray.
+            if !args.iter().any(|a| a == MINIMIZED_FLAG) {
+                shell::show_main_window(app);
+            }
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
