@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_dialog::DialogExt;
 
 use crate::adb::{Adb, AdbError, AdbVersion, Device, DeviceManager, DeviceStatus};
-use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, SystemClipboard};
+use crate::screenshot::save::default_save_dir;
+use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, ScreenshotCopied, SystemClipboard};
+use crate::settings::{AppSettings, SettingsView};
+use crate::shell::{AppSettingsManager, MAIN_WINDOW, apply_settings};
 use crate::wifi::app::TauriStore;
 use crate::wifi::{CodePairOutcome, ConnectionMode, QrPairing, WifiError, WifiManager, WifiStatus};
 
@@ -125,4 +130,103 @@ pub async fn set_connection_mode(
     mode: ConnectionMode,
 ) -> Result<WifiStatus, WifiError> {
     wifi.set_mode(mode).await
+}
+
+// ----- History -----
+
+/// This session's recent screenshots, newest first (at most 20).
+#[tauri::command]
+pub fn get_history(pipeline: State<'_, AppPipeline>) -> Vec<ScreenshotCopied> {
+    pipeline.history()
+}
+
+/// Puts a recent screenshot on the clipboard again.
+#[tauri::command]
+pub async fn copy_again(
+    pipeline: State<'_, AppPipeline>,
+    id: u64,
+) -> Result<ScreenshotCopied, String> {
+    pipeline.copy_again(id).await
+}
+
+/// Opens the folder of a recent screenshot in Explorer, with the file selected.
+#[tauri::command]
+pub async fn show_in_folder(pipeline: State<'_, AppPipeline>, id: u64) -> Result<(), String> {
+    let path = pipeline.file_to_show(id)?;
+    tauri::async_runtime::spawn_blocking(move || tauri_plugin_opener::reveal_item_in_dir(path))
+        .await
+        .map_err(|_| "Couldn't open the folder.".to_owned())?
+        .map_err(|_| "Couldn't open the folder.".to_owned())
+}
+
+// ----- Settings -----
+
+fn settings_view(app: &AppHandle, settings: &AppSettingsManager) -> SettingsView {
+    let mut current = settings.get();
+    // Windows is the source of truth for starting with Windows (the user
+    // can turn it off in Task Manager).
+    if let Ok(enabled) = app.autolaunch().is_enabled() {
+        current.start_with_windows = enabled;
+    }
+    SettingsView {
+        settings: current,
+        default_save_folder: default_save_dir().map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+/// The settings, plus the default save folder.
+#[tauri::command]
+pub fn get_settings(app: AppHandle, settings: State<'_, AppSettingsManager>) -> SettingsView {
+    settings_view(&app, &settings)
+}
+
+/// Checks, saves and applies new settings. Returns what's now in effect.
+#[tauri::command]
+pub fn update_settings(
+    app: AppHandle,
+    manager: State<'_, AppSettingsManager>,
+    settings: AppSettings,
+) -> Result<SettingsView, String> {
+    let settings = settings.validated()?;
+    let autostart = app.autolaunch();
+    let enabled = autostart.is_enabled().ok();
+    if enabled != Some(settings.start_with_windows) {
+        let changed = if settings.start_with_windows {
+            autostart.enable()
+        } else {
+            autostart.disable()
+        };
+        if changed.is_err() {
+            log::warn!("couldn't change starting with Windows");
+            return Err("Couldn't change starting with Windows. Try again.".into());
+        }
+    }
+    let saved = manager.update(settings)?;
+    apply_settings(&app, &saved);
+    Ok(settings_view(&app, &manager))
+}
+
+/// Asks the user for a folder to save copies in. Resolves to the folder, or
+/// null if they cancelled. Doesn't change the settings.
+#[tauri::command]
+pub async fn choose_save_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Save copies of screenshots in");
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        dialog = dialog.set_parent(&window);
+    }
+    dialog.pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    let folder = rx
+        .await
+        .map_err(|_| "The folder picker closed unexpectedly.".to_owned())?;
+    match folder.map(|f| f.into_path()) {
+        None => Ok(None),
+        Some(Ok(path)) => Ok(Some(path.to_string_lossy().into_owned())),
+        Some(Err(_)) => Err("That folder can't be used. Pick a folder on this PC.".into()),
+    }
 }
