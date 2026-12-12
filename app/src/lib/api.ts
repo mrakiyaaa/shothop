@@ -161,6 +161,10 @@ export interface AppSettings {
   imageScale: ImageScale;
   /** Extra phone folders to watch, as full paths. */
   customFolders: string[];
+  /** Remind to turn off Wireless debugging when a Wi-Fi session ends. */
+  wifiReminder: boolean;
+  /** The first-run wizard was finished or skipped. */
+  setupDone: boolean;
 }
 
 /** Mirrors `SettingsView` in src-tauri/src/settings.rs. */
@@ -176,6 +180,8 @@ export type ShellAction = "main" | "settings" | "pair";
 export const SHELL_ACTION_EVENT = "shell-action";
 /** Sent with a plain-English error from a tray action. */
 export const SHELL_ERROR_EVENT = "shell-error";
+/** Sent when ShotHop ends a Wi-Fi session: remind to turn off Wireless debugging. */
+export const WIFI_REMINDER_EVENT = "wifi-reminder";
 
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
@@ -306,6 +312,19 @@ export function updateSettings(settings: AppSettings): Promise<SettingsView> {
 /** Asks the user for a save folder. Resolves to the folder, or null if cancelled. */
 export function chooseSaveFolder(): Promise<string | null> {
   return invoke<string | null>("choose_save_folder");
+}
+
+/**
+ * Asks where to save, then writes a zip with ShotHop's logs and versions (no
+ * screenshots or personal data). Resolves to its path, or null if cancelled.
+ */
+export function exportLogs(): Promise<string | null> {
+  return invoke<string | null>("export_logs");
+}
+
+/** Calls `handler` when ShotHop should remind to turn off Wireless debugging. */
+export function onWifiReminder(handler: () => void): Promise<UnlistenFn> {
+  return listen<null>(WIFI_REMINDER_EVENT, () => handler());
 }
 
 /** Calls `handler` when the tray asks the window to show a screen. */

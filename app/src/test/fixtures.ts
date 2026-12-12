@@ -90,6 +90,8 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     startWithWindows: false,
     imageScale: 100,
     customFolders: [],
+    wifiReminder: true,
+    setupDone: true,
     ...overrides,
   };
 }

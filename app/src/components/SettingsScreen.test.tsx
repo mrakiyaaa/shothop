@@ -1,16 +1,19 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SettingsScreen } from "./SettingsScreen";
+import { type LogExportView, SettingsScreen } from "./SettingsScreen";
 import type { SettingsView } from "@/lib/api";
 import { appSettings, settingsView } from "@/test/fixtures";
 
 function setup(
   view: SettingsView | null = settingsView(),
-  extra: { error?: string; saving?: boolean } = {},
+  extra: { error?: string; saving?: boolean; logExport?: Partial<LogExportView> } = {},
 ) {
   const onSave = vi.fn();
   const onChooseFolder = vi.fn();
   const onBack = vi.fn();
+  const onRunSetup = vi.fn();
+  const onHelp = vi.fn();
+  const onExportLogs = vi.fn();
   render(
     <SettingsScreen
       view={view}
@@ -19,9 +22,13 @@ function setup(
       onSave={onSave}
       onChooseFolder={onChooseFolder}
       onBack={onBack}
+      onRunSetup={onRunSetup}
+      onHelp={onHelp}
+      onExportLogs={onExportLogs}
+      logExport={{ busy: false, savedTo: null, error: null, ...extra.logExport }}
     />,
   );
-  return { onSave, onChooseFolder, onBack };
+  return { onSave, onChooseFolder, onBack, onRunSetup, onHelp, onExportLogs };
 }
 
 describe("SettingsScreen", () => {
@@ -115,5 +122,36 @@ describe("SettingsScreen", () => {
     expect(back).toHaveFocus();
     fireEvent.click(back);
     expect(onBack).toHaveBeenCalled();
+  });
+
+  it("turns the Wireless debugging reminder off and on", () => {
+    const { onSave } = setup();
+    const toggle = screen.getByRole("switch", { name: "Remind me to turn off Wireless debugging" });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(onSave).toHaveBeenCalledWith(appSettings({ wifiReminder: false }));
+  });
+
+  it("runs setup again, opens help and exports logs", () => {
+    const { onRunSetup, onHelp, onExportLogs } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Run setup again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Troubleshooting" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export logs..." }));
+    expect(onRunSetup).toHaveBeenCalledOnce();
+    expect(onHelp).toHaveBeenCalledOnce();
+    expect(onExportLogs).toHaveBeenCalledOnce();
+  });
+
+  it("shows export progress, where the zip went, and errors", () => {
+    setup(settingsView(), { logExport: { busy: true } });
+    expect(screen.getByRole("button", { name: "Exporting..." })).toBeDisabled();
+    cleanup();
+    setup(settingsView(), { logExport: { savedTo: "D:\\Bugs\\shothop-logs.zip" } });
+    expect(screen.getByTestId("logs-saved")).toHaveTextContent(
+      "Saved to D:\\Bugs\\shothop-logs.zip",
+    );
+    cleanup();
+    setup(settingsView(), { logExport: { error: "Couldn't write the zip file." } });
+    expect(screen.getByTestId("logs-error")).toHaveTextContent("Couldn't write the zip file.");
   });
 });

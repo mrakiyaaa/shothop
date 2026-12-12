@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="200" viewBox="0 0 120 200" role="img" aria-label="Placeholder: Samsung: Developer options > USB debugging">
+  <rect x="2" y="2" width="116" height="196" rx="16" fill="#f1f5f9" stroke="#94a3b8" stroke-width="3"/>
+  <rect x="44" y="10" width="32" height="5" rx="2.5" fill="#94a3b8"/>
+  <rect x="14" y="30" width="92" height="10" rx="3" fill="#cbd5e1"/>
+  <rect x="14" y="48" width="70" height="8" rx="3" fill="#e2e8f0"/>
+  <rect x="14" y="64" width="92" height="22" rx="5" fill="#bae6fd" stroke="#0284c7" stroke-width="2"/>
+  <rect x="14" y="94" width="80" height="8" rx="3" fill="#e2e8f0"/>
+  <rect x="14" y="110" width="60" height="8" rx="3" fill="#e2e8f0"/>
+  <text x="60" y="150" font-family="Segoe UI, sans-serif" font-size="11" text-anchor="middle" fill="#475569">Photo needed</text>
+  <text x="60" y="166" font-family="Segoe UI, sans-serif" font-size="9" text-anchor="middle" fill="#64748b">samsung-usb-debugging</text>
+</svg>
