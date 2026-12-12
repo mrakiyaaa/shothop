@@ -1,0 +1,125 @@
+import { expect, test, type Page } from "@playwright/test";
+import { pages } from "../src/lib/pages";
+
+const RELEASES_PAGE = "https://github.com/mrakiyaaa/shothop/releases";
+
+/** Collects console errors and uncaught exceptions while a page is open. */
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.on("pageerror", (err) => errors.push(err.message));
+  return errors;
+}
+
+for (const path of pages) {
+  test(`${path} loads without console errors`, async ({ page }) => {
+    const errors = watchErrors(page);
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.locator("h1")).toBeVisible();
+    await expect(page).toHaveTitle(/ShotHop/);
+    await expect(page.getByRole("link", { name: "Akila Lakshitha" })).toHaveAttribute(
+      "href",
+      "https://github.com/mrakiyaaa",
+    );
+    await page.waitForLoadState("networkidle");
+    expect(errors).toEqual([]);
+  });
+
+  test(`${path} has only working internal links`, async ({ page, request }) => {
+    await page.goto(path);
+    const hrefs = await page
+      .locator("a[href]")
+      .evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+    const internal = [...new Set(hrefs.filter((h) => h.startsWith("/") || h.startsWith("#")))];
+    expect(internal.length).toBeGreaterThan(0);
+    for (const href of internal) {
+      const [target, hash] = href.split("#");
+      if (target) {
+        const res = await request.get(target);
+        expect(res.status(), href).toBe(200);
+      }
+      if (hash) {
+        // Fragment links must point at an element on the target page.
+        const url = target || path;
+        if (url === path) {
+          await expect(page.locator(`[id="${hash}"]`), href).toHaveCount(1);
+        } else {
+          const other = await request.get(url);
+          expect(await other.text(), href).toContain(`id="${hash}"`);
+        }
+      }
+    }
+  });
+}
+
+test("the download button links to the installer or to GitHub Releases", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const button = page.getByRole("link", { name: "Download for Windows" }).first();
+  await expect(button).toBeVisible();
+  const href = (await button.getAttribute("href")) ?? "";
+  const kind = await button.getAttribute("data-testid");
+  if (kind === "download-latest") {
+    expect(href).toMatch(
+      /^https:\/\/github\.com\/mrakiyaaa\/shothop\/releases\/download\/[^/]+\/ShotHop_[^/]+_x64-setup\.exe$/,
+    );
+    await expect(
+      page.getByText(/^Version \S+.* · .+ MB · Windows 10 and 11$/).first(),
+    ).toBeVisible();
+  } else {
+    expect(kind).toBe("download-fallback");
+    expect(href).toBe(RELEASES_PAGE);
+  }
+  // The link really works (GitHub answers, following redirects to the file).
+  const res = await request.fetch(href, { method: kind === "download-latest" ? "HEAD" : "GET" });
+  expect(res.status(), href).toBe(200);
+});
+
+test("the setup guide covers Samsung, Huawei and other phones over USB and Wi-Fi", async ({
+  page,
+}) => {
+  await page.goto("/setup");
+  for (const id of ["samsung", "huawei", "other", "usb", "wifi"]) {
+    await expect(page.locator(`[id="${id}"]`)).toHaveCount(1);
+  }
+});
+
+test("the FAQ opens with the keyboard", async ({ page }) => {
+  await page.goto("/");
+  const summary = page.locator("summary").first();
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("details").first()).toHaveAttribute("open", "");
+});
+
+test("unknown pages give a 404 with a way home", async ({ page }) => {
+  const response = await page.goto("/no-such-page");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("link", { name: "Back to the home page" })).toBeVisible();
+});
+
+test("SEO files are served", async ({ request }) => {
+  const sitemap = await request.get("/sitemap.xml");
+  expect(sitemap.status()).toBe(200);
+  const xml = await sitemap.text();
+  for (const path of pages) expect(xml).toMatch(new RegExp(`<loc>https?://[^<]+${path}</loc>`));
+  expect(xml.match(/<loc>/g)?.length).toBe(pages.length);
+
+  const robots = await request.get("/robots.txt");
+  expect(await robots.text()).toContain("Sitemap:");
+
+  const og = await request.get("/opengraph-image");
+  expect(og.status()).toBe(200);
+  expect(og.headers()["content-type"]).toContain("image/png");
+});
+
+test("no cookies are set", async ({ page, context }) => {
+  for (const path of pages) await page.goto(path);
+  expect(await context.cookies()).toEqual([]);
+});
