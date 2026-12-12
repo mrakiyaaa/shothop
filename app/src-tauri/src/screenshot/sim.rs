@@ -152,15 +152,22 @@ impl ScreenshotSource for SimulatedSource {
             s.fail_lists -= 1;
             return Err(SourceError::Failed("the phone's answer was cut off".into()));
         }
-        let paths = s
+        let paths: Vec<String> = s
             .files
             .keys()
             .filter(|path| folders.iter().any(|f| f == parent(path)))
             .cloned()
             .collect();
+        // A folder exists while it holds a file.
+        let present = folders
+            .iter()
+            .filter(|f| paths.iter().any(|p| parent(p) == f.as_str()))
+            .cloned()
+            .collect();
         Ok(Listing {
             phone_id: s.phone_id.clone(),
             paths,
+            folders: present,
         })
     }
 

@@ -75,6 +75,7 @@ pub fn parse_list(output: &str) -> Result<Listing, SourceError> {
     let body = strip_marker(output)?;
     let mut folder: Option<&str> = None;
     let mut paths = Vec::new();
+    let mut folders = Vec::new();
     let mut phone_id = None;
     for line in body.lines() {
         let line = line.strip_suffix('\r').unwrap_or(line);
@@ -85,6 +86,7 @@ pub fn parse_list(output: &str) -> Result<Listing, SourceError> {
             phone_id = valid_phone_id(id);
         } else if let Some(dir) = line.strip_prefix(FOLDER_PREFIX) {
             folder = Some(dir);
+            folders.push(dir.to_owned());
         } else if let Some(dir) = line.strip_prefix(UNREADABLE_PREFIX) {
             return Err(SourceError::Failed(format!(
                 "the phone wouldn't list the folder {dir}"
@@ -98,7 +100,11 @@ pub fn parse_list(output: &str) -> Result<Listing, SourceError> {
             paths.push(format!("{dir}/{line}"));
         }
     }
-    Ok(Listing { phone_id, paths })
+    Ok(Listing {
+        phone_id,
+        paths,
+        folders,
+    })
 }
 
 /// One script that prints `size mtime path` for each existing path.
@@ -183,17 +189,20 @@ mod tests {
                 "/sdcard/DCIM/Screenshots/Screenshot_20261212_101011_com.app.jpg",
             ]
         );
+        assert_eq!(
+            listing.folders,
+            ["/sdcard/Pictures/Screenshots", "/sdcard/DCIM/Screenshots"]
+        );
     }
 
     #[test]
     fn missing_or_empty_folders_are_empty() {
-        assert!(parse_list("__SHOTHOP_END__\n").unwrap().paths.is_empty());
-        assert!(
-            parse_list(">/sdcard/Screenshots\n__SHOTHOP_END__")
-                .unwrap()
-                .paths
-                .is_empty()
-        );
+        let missing = parse_list("__SHOTHOP_END__\n").unwrap();
+        assert!(missing.paths.is_empty());
+        assert!(missing.folders.is_empty(), "a missing folder isn't listed");
+        let empty = parse_list(">/sdcard/Screenshots\n__SHOTHOP_END__").unwrap();
+        assert!(empty.paths.is_empty());
+        assert_eq!(empty.folders, ["/sdcard/Screenshots"]);
     }
 
     #[test]

@@ -36,6 +36,10 @@ pub const MAX_ATTEMPTS: u32 = 3;
 /// [`MAX_ATTEMPTS`] because a pull also fails when the cable is loose; the
 /// limit stops one unreadable file from blocking newer ones for ever.
 pub const MAX_PULL_ATTEMPTS: u32 = 10;
+/// Failed tries to put a screenshot on the clipboard before ShotHop gives
+/// up on it. Another app (a clipboard manager, a remote desktop) can hold
+/// the clipboard for seconds; with a try every second this waits about 10 s.
+pub const MAX_CLIPBOARD_ATTEMPTS: u32 = 10;
 
 /// Settings the pipeline reads on every tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,11 +204,40 @@ struct State {
 /// every 1.5 s), and that shouldn't flash an error.
 pub const LISTING_FAILURES_BEFORE_ERROR: u32 = 2;
 
+/// Where copying one screenshot failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Pulling it from the phone: the phone has probably gone away.
+    Phone,
+    /// Putting it on the clipboard: another app probably holds it.
+    Clipboard,
+    /// On this PC (temporary folder, decoding): this file is the problem.
+    Local,
+}
+
 /// Why copying one screenshot failed.
 struct CopyError {
     message: String,
-    /// The phone side failed, so it has probably gone away: stop this tick.
-    phone: bool,
+    stage: Stage,
+}
+
+impl Stage {
+    /// Failed tries before giving up on the file.
+    fn attempt_limit(self) -> u32 {
+        match self {
+            Stage::Phone => MAX_PULL_ATTEMPTS,
+            Stage::Clipboard => MAX_CLIPBOARD_ATTEMPTS,
+            Stage::Local => MAX_ATTEMPTS,
+        }
+    }
+
+    /// Whether the rest of this tick should wait. After a phone or
+    /// clipboard failure the next files would fail too, or (clipboard)
+    /// get there before this older one and leave the wrong screenshot on
+    /// the clipboard.
+    fn stops_the_tick(self) -> bool {
+        self != Stage::Local
+    }
 }
 
 type Listener = Box<dyn Fn(&PipelineEvent) + Send + Sync>;
@@ -404,7 +437,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         // between USB and Wi-Fi and when Wi-Fi reconnects on a new port.
         let key = baseline_key(serial, listing.phone_id.as_deref());
         let key = key.as_str();
-        let (watching, new) = self.take_new(key, &folders, listing.paths);
+        let (watching, new) = self.take_new(key, &folders, &listing.folders, listing.paths);
         if let Some(existing) = watching {
             log::info!("watching a phone's screenshot folders ({existing} files already there)");
             self.emit(PipelineEvent::Watching {
@@ -461,12 +494,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 Err(e) => {
                     let name = file_name(&info.path);
                     let attempts = self.add_attempt(key, &info.path);
-                    let limit = if e.phone {
-                        MAX_PULL_ATTEMPTS
-                    } else {
-                        MAX_ATTEMPTS
-                    };
-                    let gave_up = attempts >= limit;
+                    let gave_up = attempts >= e.stage.attempt_limit();
                     let message = if gave_up {
                         self.mark_seen(key, &info.path);
                         format!("{} ShotHop gave up on {name}.", e.message)
@@ -474,8 +502,8 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                         e.message
                     };
                     self.report(ErrorKind::File, Some(name), message);
-                    if e.phone && !gave_up {
-                        // The phone has probably gone; the next tick tries again.
+                    if e.stage.stops_the_tick() && !gave_up {
+                        // The next tick tries this file again, then the newer ones.
                         break;
                     }
                 }
@@ -488,16 +516,30 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     /// and returns the image files not seen before (plus, on a phone's first
     /// look, how many files were already there). While paused, new files
     /// are recorded as seen instead.
+    ///
+    /// Files deleted from a folder that's there (`present`) are forgotten,
+    /// so the baseline never grows beyond what's on the phone however long
+    /// ShotHop runs. Files of a folder that's missing are kept: it may only
+    /// be unavailable for now (a phone that hasn't been unlocked since it
+    /// started), and its old files mustn't look new when it's back.
     fn take_new(
         &self,
         key: &str,
         folders: &[String],
+        present: &[String],
         paths: Vec<String>,
     ) -> (Option<usize>, Vec<String>) {
         let paused = self.is_paused();
         let mut state = self.state();
         let base = state.baselines.entry(key.to_owned()).or_default();
         let first_look = base.folders.is_empty();
+        let present: HashSet<&str> = present.iter().map(String::as_str).collect();
+        if !present.is_empty() {
+            let listed: HashSet<&str> = paths.iter().map(String::as_str).collect();
+            let gone = |p: &String| present.contains(parent(p)) && !listed.contains(p.as_str());
+            base.seen.retain(|p| !gone(p));
+            base.attempts.retain(|p, _| !gone(p));
+        }
         let fresh: HashSet<&str> = folders
             .iter()
             .map(String::as_str)
@@ -576,7 +618,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         let name = file_name(&info.path).to_owned();
         let local_error = |message: String| CopyError {
             message,
-            phone: false,
+            stage: Stage::Local,
         };
         let config = self.config();
         let temp_root = config.temp_root.clone().unwrap_or_else(std::env::temp_dir);
@@ -590,7 +632,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             .await
             .map_err(|e| CopyError {
                 message: format!("Couldn't copy {name} from the phone: {e}"),
-                phone: true,
+                stage: Stage::Phone,
             })?;
 
         let id = self.next_id();
@@ -602,7 +644,10 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         })
         .await
         .map_err(|e| local_error(format!("Copying {name} stopped unexpectedly: {e}")))?
-        .map_err(|e| local_error(format!("Couldn't copy {name}: {e}")))?;
+        .map_err(|(stage, e)| CopyError {
+            message: format!("Couldn't copy {name}: {e}"),
+            stage,
+        })?;
         drop(tmp);
 
         let latency_ms = u64::try_from(done.ready_at.duration_since(detected_at).as_millis())
@@ -784,8 +829,8 @@ struct CopiedFile {
     width: u32,
     height: u32,
     ready_at: Instant,
-    /// The saved copy, if saving is on.
-    saved: Option<std::io::Result<PathBuf>>,
+    /// The saved copy, if saving is on, or what went wrong.
+    saved: Option<Result<PathBuf, String>>,
     thumbnail: Option<String>,
     /// The original kept in the history folder.
     kept: Option<PathBuf>,
@@ -801,15 +846,18 @@ fn copy_file<C: ClipboardSink>(
     config: &PipelineConfig,
     id: u64,
     name: &str,
-) -> Result<CopiedFile, String> {
-    let image = scale_image(decode_file(local)?, valid_scale(config.scale_percent));
+) -> Result<CopiedFile, (Stage, String)> {
+    let image = decode_file(local).map_err(|e| (Stage::Local, e))?;
+    let image = scale_image(image, valid_scale(config.scale_percent));
     let (width, height) = image.dimensions();
-    clipboard.set_image(&image)?;
+    clipboard
+        .set_image(&image)
+        .map_err(|e| (Stage::Clipboard, e))?;
     let ready_at = Instant::now();
     let saved = config
         .save_dir
         .as_ref()
-        .map(|dir| save_copy(local, dir, name));
+        .map(|dir| save_copy(local, dir, name).map_err(|e| save_problem(&e)));
     let thumbnail = thumbnail_data_url(&image)
         .map_err(|e| log::warn!("{e}"))
         .ok();
@@ -884,6 +932,20 @@ pub fn baseline_key(adb_serial: &str, phone_id: Option<&str>) -> String {
     match phone_id.and_then(valid_phone_id).or_else(from_mdns) {
         Some(id) => format!("id:{id}"),
         None => format!("adb:{adb_serial}"),
+    }
+}
+
+/// Why saving a copy failed, in plain English, with what to do about it.
+fn save_problem(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
+            "the disk is full. Free some space, or choose another folder in Settings.".into()
+        }
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+            "ShotHop isn't allowed to save there. Choose another folder in Settings.".into()
+        }
+        // Windows' own message; it never holds the path.
+        _ => e.to_string(),
     }
 }
 
@@ -1408,6 +1470,164 @@ mod tests {
         assert!(h.errors()[0].contains("in use by another app"));
         assert_eq!(h.tick("A").await, ["x.png"]);
         assert_eq!(h.pipeline.status().last_error, None);
+    }
+
+    /// Regression: a busy clipboard used to move on to the next screenshot,
+    /// so an older one copied on the next tick ended on the clipboard.
+    #[tokio::test]
+    async fn busy_clipboard_waits_so_the_newest_still_ends_on_the_clipboard() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "a_older.png"), 1);
+        h.add(&path(SHOTS, "b_newer.png"), 2);
+        h.clipboard.fail_next(1);
+        assert!(h.tick("A").await.is_empty(), "the newer one went first");
+        assert_eq!(h.tick("A").await, ["a_older.png", "b_newer.png"]);
+        assert_eq!(h.clipboard_tags(), [tag_pixel(1), tag_pixel(2)]);
+        assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn clipboard_held_for_long_is_given_up_after_about_ten_seconds() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "a_held.png"), 1);
+        h.add(&path(SHOTS, "b_next.png"), 2);
+        h.clipboard.fail_next(MAX_CLIPBOARD_ATTEMPTS);
+        for _ in 1..MAX_CLIPBOARD_ATTEMPTS {
+            assert!(h.tick("A").await.is_empty());
+        }
+        // The last failure gives up on it; the newer one gets through.
+        assert_eq!(h.tick("A").await, ["b_next.png"]);
+        let errors = h.errors();
+        assert_eq!(errors.len() as u32, MAX_CLIPBOARD_ATTEMPTS);
+        assert!(
+            errors
+                .last()
+                .unwrap()
+                .ends_with("ShotHop gave up on a_held.png."),
+            "{errors:?}"
+        );
+        assert!(h.temp_is_empty());
+    }
+
+    #[test]
+    fn save_problems_say_what_to_do() {
+        use std::io::{Error, ErrorKind};
+        // ERROR_DISK_FULL, as Windows reports a full disk.
+        let full = save_problem(&Error::from_raw_os_error(112));
+        assert!(full.starts_with("the disk is full."), "{full}");
+        assert!(save_problem(&Error::from(ErrorKind::StorageFull)).contains("Settings"));
+        let denied = save_problem(&Error::from(ErrorKind::PermissionDenied));
+        assert!(denied.starts_with("ShotHop isn't allowed to save there."));
+        assert!(!save_problem(&Error::other("odd")).is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleted_screenshots_are_forgotten_so_the_baseline_stays_small() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "old.png"), 1);
+        h.add(&path(DCIM, "keep.png"), 2);
+        h.tick("A").await;
+        h.add(&path(SHOTS, "new.png"), 3);
+        assert_eq!(h.tick("A").await, ["new.png"]);
+        let seen = |h: &Harness| h.pipeline.state().baselines["adb:A"].seen.len();
+        assert_eq!(seen(&h), 3);
+
+        // Deleted from a folder that's still there: forgotten.
+        h.source.remove(&path(SHOTS, "old.png"));
+        h.tick("A").await;
+        assert_eq!(seen(&h), 2);
+
+        // A folder that's gone (emptied, or storage not ready): kept, and
+        // its files aren't copied again when they're back.
+        h.source.remove(&path(DCIM, "keep.png"));
+        h.tick("A").await;
+        assert_eq!(seen(&h), 2);
+        h.add(&path(DCIM, "keep.png"), 2);
+        assert!(h.tick("A").await.is_empty(), "an old screenshot was copied");
+    }
+
+    #[tokio::test]
+    async fn a_new_screenshot_with_a_deleted_ones_name_is_copied() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "keep.png"), 1);
+        h.tick("A").await;
+        h.add(&path(SHOTS, "Screenshot.png"), 2);
+        assert_eq!(h.tick("A").await, ["Screenshot.png"]);
+        h.source.remove(&path(SHOTS, "Screenshot.png"));
+        h.tick("A").await;
+        h.add(&path(SHOTS, "Screenshot.png"), 3);
+        assert_eq!(h.tick("A").await, ["Screenshot.png"]);
+        assert_eq!(h.clipboard_tags(), [tag_pixel(2), tag_pixel(3)]);
+    }
+
+    #[tokio::test]
+    async fn a_tall_scrolling_screenshot_is_copied() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source
+            .add(&path(SHOTS, "long.png"), tagged_png(1080, 16_000, 5));
+        let copied = h.pipeline.tick(Some(&phone("A"))).await;
+        assert_eq!(copied.len(), 1);
+        assert_eq!((copied[0].width, copied[0].height), (1080, 16_000));
+        assert!(copied[0].thumbnail.is_some());
+        assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_image_too_big_to_decode_is_given_up_with_a_message() {
+        let h = Harness::new();
+        h.tick("A").await;
+        // A PNG header claiming 60000 x 60000 pixels (14 GB of RGBA).
+        h.source
+            .add(&path(SHOTS, "huge.png"), png_header(60_000, 60_000));
+        for _ in 0..MAX_ATTEMPTS {
+            assert!(h.tick("A").await.is_empty());
+        }
+        let errors = h.errors();
+        assert!(
+            errors[0].starts_with("Couldn't copy huge.png:"),
+            "{errors:?}"
+        );
+        assert!(
+            errors
+                .last()
+                .unwrap()
+                .ends_with("ShotHop gave up on huge.png.")
+        );
+        assert!(h.clipboard.images().is_empty());
+        assert!(h.temp_is_empty());
+    }
+
+    /// A PNG signature and IHDR chunk for an RGBA image, with no pixel data.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(b"IHDR");
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let crc = crc32(&ihdr);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(&ihdr);
+        png.extend_from_slice(&crc.to_be_bytes());
+        png
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
     }
 
     #[tokio::test]

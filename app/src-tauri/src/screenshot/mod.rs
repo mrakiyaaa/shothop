@@ -50,6 +50,10 @@ pub struct Listing {
     pub phone_id: Option<String>,
     /// Full paths of the files in the watched folders.
     pub paths: Vec<String>,
+    /// The watched folders that exist (listed completely), so files that
+    /// were deleted from them can be forgotten. A missing folder isn't here:
+    /// its files may be back once it's there again (storage not ready yet).
+    pub folders: Vec<String>,
 }
 
 /// Errors from the phone side.
