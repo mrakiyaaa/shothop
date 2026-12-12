@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check .",
+    "lint": "next typegen && tsc --noEmit && eslint . --max-warnings 0 && prettier --check .",
     "format": "prettier --write .",
     "test": "vitest run",
     "e2e": "playwright test",
