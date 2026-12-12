@@ -148,6 +148,10 @@ describe("App", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "that phone (HW1) is no longer connected",
     );
+
+    // The next status from the core clears the stale error.
+    emit(connected());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("stops listening when unmounted", async () => {

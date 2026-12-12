@@ -28,7 +28,10 @@ export function useDeviceStatus(): DeviceStatusState {
 
     onDeviceStatus((next) => {
       gotEvent = true;
-      if (active) setStatus(next);
+      if (!active) return;
+      setStatus(next);
+      // A newer status supersedes an earlier failed selection.
+      setError(null);
     })
       .then((stop) => {
         if (active) unlisten = stop;
