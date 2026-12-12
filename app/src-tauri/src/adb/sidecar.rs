@@ -110,11 +110,22 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
     }
 
-    /// `target/<profile>/`: test binaries run from its `deps/` subfolder.
+    /// `target/<profile>/`, where Tauri copies the sidecar.
+    ///
+    /// Test binaries run from a subfolder of it whose depth depends on the
+    /// Cargo version (`deps/` in the old layout, `build/<pkg>/<hash>/` in the
+    /// new build-dir layout), so walk up to the folder named after the profile.
     fn profile_dir() -> PathBuf {
         let exe = std::env::current_exe().unwrap();
-        let deps = exe.parent().unwrap();
-        deps.parent().unwrap().to_path_buf()
+        let profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        exe.ancestors()
+            .find(|dir| dir.file_name().is_some_and(|name| name == profile))
+            .unwrap_or_else(|| panic!("no `{profile}` folder above {}", exe.display()))
+            .to_path_buf()
     }
 
     #[test]
