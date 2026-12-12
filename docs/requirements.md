@@ -30,7 +30,7 @@ ShotHop is a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+
 | FR-18 | Run in the system tray; optional start with Windows | Must |
 | FR-19 | adb bundled; nothing else to install | Must |
 | FR-20 | First-run wizard for Samsung and Huawei, ending with a test screenshot | Must |
-| FR-21 | Update check via GitHub Releases; install after the user agrees | Should |
+| FR-21 | Update check via GitHub Releases with an in-app update banner; install after the user agrees | Should |
 | FR-22 | Export logs for bug reports | Should |
 | FR-23 | Remind to turn off Wireless debugging; end Wi-Fi sessions on exit | Should |
 

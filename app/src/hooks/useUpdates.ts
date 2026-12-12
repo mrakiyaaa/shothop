@@ -3,11 +3,13 @@ import {
   type UpdateStatus,
   checkForUpdates,
   dismissUpdate,
+  downloadUpdate,
   errorMessage,
   getUpdateStatus,
-  installUpdate,
   onUpdateStatus,
   openReleaseNotes,
+  restartToUpdate,
+  skipUpdate,
 } from "@/lib/api";
 
 export interface UpdatesState {
@@ -16,9 +18,16 @@ export interface UpdatesState {
   /** A failed request, in plain English (update errors come in `status`). */
   error: string | null;
   check: () => Promise<void>;
-  install: () => Promise<void>;
-  dismiss: () => Promise<void>;
-  openNotes: (version: string) => Promise<void>;
+  /** "Update now" / "Try again". */
+  download: () => Promise<void>;
+  /** "Restart now". */
+  restart: () => Promise<void>;
+  /** "Later". */
+  later: () => Promise<void>;
+  /** "Skip this version". */
+  skip: () => Promise<void>;
+  /** Opens the release page. */
+  openPage: (version: string) => Promise<void>;
 }
 
 /** Follows the core's `update-status` event, starting from `get_update_status`. */
@@ -62,9 +71,11 @@ export function useUpdates(): UpdatesState {
   }, []);
 
   const check = useCallback(() => run(checkForUpdates), [run]);
-  const install = useCallback(() => run(installUpdate), [run]);
-  const dismiss = useCallback(() => run(dismissUpdate), [run]);
-  const openNotes = useCallback((version: string) => run(() => openReleaseNotes(version)), [run]);
+  const download = useCallback(() => run(downloadUpdate), [run]);
+  const restart = useCallback(() => run(restartToUpdate), [run]);
+  const later = useCallback(() => run(dismissUpdate), [run]);
+  const skip = useCallback(() => run(skipUpdate), [run]);
+  const openPage = useCallback((version: string) => run(() => openReleaseNotes(version)), [run]);
 
-  return { status, error, check, install, dismiss, openNotes };
+  return { status, error, check, download, restart, later, skip, openPage };
 }

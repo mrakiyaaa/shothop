@@ -14,12 +14,34 @@ A release is a version tag on `master`. `.github/workflows/release.yml` builds i
 
 The notes list the commits since the previous `v*` tag and repeat the checksums. `scripts/package-release.ps1` makes all of this from a finished `tauri build`, so you can run it locally too.
 
+## Ship an update in 4 steps
+
+1. **Bump the version** on `develop`: `pnpm version:set 1.2.3`, commit (`chore: release 1.2.3`), open the PR into `master`, wait for CI and merge.
+2. **Tag `vX.Y.Z` on `master`** and push the tag:
+   ```bash
+   git switch master && git pull --ff-only
+   git tag -a v1.2.3 -m "ShotHop 1.2.3"
+   git push origin v1.2.3
+   ```
+3. **Wait for the draft release.** The Release workflow builds it in about 10-20 minutes (`gh run watch`).
+4. **Review the notes and click Publish** on the draft (leave "Set as a pre-release" unticked).
+
+That's all. Every running copy of ShotHop sees the update banner **within 6 hours, or at its next start**. It shows "ShotHop 1.2.3 is available" with **Update now**, **What's new** and **Later**, the tray menu says "Update available (1.2.3)", and Windows shows one notification per new version. Nothing is downloaded until the user clicks **Update now**, and nothing is installed until they click **Restart now**.
+
+Good to know:
+
+- **The repo must be public.** The app downloads `latest.json` and the installer from `https://github.com/mrakiyaaa/shothop/releases/latest/download/...` without signing in. Release files of a private repo need sign-in, so updates would silently find nothing.
+- **Only real releases count.** Drafts and pre-releases never show the banner (GitHub's `releases/latest` skips them, and the app also ignores any version with a `-`, such as `1.2.3-beta.1`). So a draft can be reviewed safely.
+- **What's new** shows the notes inside `latest.json`: the tag message (if it says more than "ShotHop 1.2.3") and the list of changes. Editing the release text on GitHub doesn't change them (see below).
+- **Mark an update critical** when users must not put it off: put `[critical]` and a one-line reason in the tag message, for example `git tag -a v1.2.3 -m "[critical] Fixes screenshots not being copied after sleep"`. The banner then has no **Later** (and What's new no **Skip this version**) and shows the reason. To mark a draft critical after it was built, download its `latest.json`, add a line `[critical] <reason>` to the start of `notes`, and upload it again before publishing: `gh release upload v1.2.3 latest.json --clobber`. Changing the notes doesn't affect the signature, which covers only the installer.
+- **Later** hides the banner for 24 hours (a newer version shows at once); **Skip this version** hides it until the next version. Both are kept in `updates.json` in ShotHop's settings folder.
+
 ## How updates reach users
 
-- The app reads `https://github.com/mrakiyaaa/shothop/releases/latest/download/latest.json` about 10 s after it starts and then once a day (Settings > Updates can turn this off). It shows a banner. Nothing is installed until the user chooses **Install and restart**.
+- The app reads `https://github.com/mrakiyaaa/shothop/releases/latest/download/latest.json` about 10 s after it starts, then every 6 hours, and when the user chooses **Check for updates** (Settings > About, or the tray menu). Settings > About can turn the automatic checks off. Offline or failed automatic checks are silent (logged only); a check the user asked for shows "You're up to date" or the error.
 - GitHub's `releases/latest` skips drafts and pre-releases. A release reaches users only once it's **published and not marked as a pre-release**. Tags with a `-` (for example `v0.1.0-beta.1`) are created as pre-releases, so beta testers update by downloading a new installer by hand.
-- The installer's signature must match the public key in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`), and it must carry the same version as `latest.json` (`requireSignedVersion`). A release built with any other key can't update existing installs.
-- Before the installer runs, ShotHop stops its adb server, because a running `adb.exe` would block the installer from replacing it. The installer then runs in passive mode (a progress bar, no questions) and opens ShotHop again.
+- **Update now** downloads the installer and checks its signature: it must match the public key in `app/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) and carry the same version as `latest.json` (`requireSignedVersion`). A release built with any other key can't update existing installs; the banner says the signature didn't match and offers **Try again** and the release page.
+- **Restart now** stops ShotHop's adb server (a running `adb.exe` would block the installer from replacing it), then runs the installer in passive mode (a progress bar, no questions), which opens ShotHop again.
 
 ## Secrets
 
@@ -61,7 +83,7 @@ To add code signing later: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("c
    - Start ShotHop. `%LOCALAPPDATA%\com.lakshitha.shothop\logs\shothop.log` shows `ShotHop 1.2.3 started` and `bundled adb ... works`.
    - Connect a phone and take a screenshot. Check the notification says "ShotHop".
    - Quit from the tray (or stop it, then run `"%LOCALAPPDATA%\ShotHop\adb.exe" kill-server`), then run `"%LOCALAPPDATA%\ShotHop\uninstall.exe" /S`.
-10. **Update test** (optional, recommended for big changes): install the previous release, publish the new one, start the old app and check the banner offers the new version; **Install and restart** should reopen the new version with settings kept. To test without publishing, see "Testing the updater locally" below.
+10. **Update test** (optional, recommended for big changes): install the previous release, publish the new one, start the old app and check the banner offers the new version; **Update now** then **Restart now** should reopen the new version with settings kept. To test without publishing, see "Testing the updater locally" below.
 11. Edit the draft notes if needed, then **Publish**. Leave "Set as a pre-release" ticked only for betas. Never publish from the workflow.
 12. After publishing: check `https://github.com/mrakiyaaa/shothop/releases/latest/download/latest.json` serves the new version (non-pre-releases only), and that the landing page shows it after its next build.
 
@@ -78,7 +100,15 @@ Only do this for a draft that was never published.
 
 ## Testing the updater locally
 
-1. Build a release bundle with the updater key (step 4), then run `scripts/package-release.ps1`.
+`scripts/e2e-updater.ps1` does this automatically: it makes a throwaway key pair, signs a test bundle (version 9.9.0), serves it with a `latest.json` from `http://127.0.0.1:18765`, builds a debug app that pretends to be 0.0.1 and trusts the throwaway key, clicks **Update now** through UI Automation, and checks that a good signature reaches **Restart now** while a bundle signed by another key, or changed after signing, is refused with **Try again**. It never installs anything and puts ShotHop's settings files back afterwards. Quit ShotHop before running it, and rebuild the normal debug app afterwards (`pnpm build:debug`).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1
+```
+
+To test a real install by hand:
+
+1. Build a release bundle with the updater key (checklist step 4), then run `scripts/package-release.ps1`.
 2. Serve a folder with that installer and a `latest.json` whose `url` points at it, on `http://127.0.0.1:<port>/`.
 3. Build a debug app that pretends to be older and reads that server:
    ```json
@@ -87,6 +117,6 @@ Only do this for a draft that was never published.
                                "dangerousInsecureTransportProtocol": true } } }
    ```
    `pnpm --filter app tauri build --debug --no-bundle --config override.json`
-4. Run `app/src-tauri/target/debug/shothop.exe` (finish or skip the setup wizard first). About 10 s later the log shows `ShotHop <version> is available` and the window shows the banner. **Install and restart** downloads it, checks the signature, stops adb, runs the installer and opens the installed app.
+4. Run `app/src-tauri/target/debug/shothop.exe` (finish or skip the setup wizard first). About 10 s later the log shows `ShotHop <version> is available` and the window shows the banner. **Update now** downloads it and checks the signature; **Restart now** stops adb, runs the installer and opens the installed app.
 
-Never ship a build with `dangerousInsecureTransportProtocol`. The override exists only for this test.
+Never ship a build with `dangerousInsecureTransportProtocol`. The override exists only for these tests.

@@ -8,12 +8,20 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { UpdateDetails } from "@/components/UpdateBanner";
+import { type UpdateActions, UpdateDetails } from "@/components/UpdateBanner";
 import {
   type AppSettings,
   IMAGE_SCALES,
@@ -22,14 +30,12 @@ import {
   type UpdateStatus,
 } from "@/lib/api";
 
-/** The update checker, as Settings shows it. */
-export interface UpdatesView {
+/** The update checker, as Settings shows it (no "Later": that's for the banner). */
+export interface UpdatesView extends Omit<UpdateActions, "onLater"> {
   status: UpdateStatus | null;
   /** A failed request, in plain English. */
   error: string | null;
   onCheck: () => void;
-  onInstall: () => void;
-  onNotes: (version: string) => void;
 }
 
 /** The state of Export logs. */
@@ -51,11 +57,21 @@ interface SettingsScreenProps {
   onExportLogs: () => void;
   logExport: LogExportView;
   updates: UpdatesView;
+  /** Scroll to this section when the screen opens (the tray's Check for updates). */
+  focus?: "about";
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({
+  title,
+  children,
+  sectionRef,
+}: {
+  title: string;
+  children: ReactNode;
+  sectionRef?: Ref<HTMLElement>;
+}) {
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-3">
+    <section ref={sectionRef} className="space-y-3 rounded-xl border bg-card p-3">
       <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
@@ -111,9 +127,17 @@ export function SettingsScreen({
   onExportLogs,
   logExport,
   updates,
+  focus,
 }: SettingsScreenProps) {
   const [folder, setFolder] = useState("");
   const folderId = useId();
+  const aboutRef = useRef<HTMLElement>(null);
+  const loaded = view !== null;
+
+  useEffect(() => {
+    // scrollIntoView is missing in some test environments.
+    if (focus === "about" && loaded) aboutRef.current?.scrollIntoView?.({ block: "start" });
+  }, [focus, loaded]);
 
   const header = (
     <header className="flex items-center gap-2">
@@ -289,13 +313,13 @@ export function SettingsScreen({
         </form>
       </Section>
 
-      <Section title="Updates">
+      <Section title="About" sectionRef={aboutRef}>
         <p className="text-sm" data-testid="app-version">
           {updates.status ? `ShotHop ${updates.status.currentVersion}` : "ShotHop"}
         </p>
         <Toggle
           label="Check for updates automatically"
-          hint="When ShotHop starts and once a day, from GitHub. Nothing is installed until you agree."
+          hint="When ShotHop starts and every 6 hours, from GitHub. Nothing is installed until you agree."
           checked={s.checkUpdates}
           disabled={saving}
           onChange={(checkUpdates) => change({ checkUpdates })}
@@ -343,32 +367,28 @@ export function SettingsScreen({
   );
 }
 
-/** Settings' view of the update checker: check now, or the offer and progress. */
+/** Settings' view of the update checker: check now, or the offer, progress and errors. */
 function UpdateSection({ updates }: { updates: UpdatesView }) {
-  const status = updates.status;
-  const offer =
-    status &&
-    (status.state === "available" ||
-      status.state === "downloading" ||
-      status.state === "installing");
+  const { status, error, onCheck, ...actions } = updates;
+  const offer = status !== null && "update" in status;
   return (
     <div className="space-y-2" data-testid="update-section">
       {offer ? (
-        <UpdateDetails status={status} onInstall={updates.onInstall} onNotes={updates.onNotes} />
+        <UpdateDetails status={status} {...actions} />
       ) : (
         <>
           <Button
             variant="outline"
             size="sm"
             disabled={!status || status.state === "checking"}
-            onClick={updates.onCheck}
+            onClick={onCheck}
           >
             <RefreshCw aria-hidden data-icon="inline-start" />
             {status?.state === "checking" ? "Checking..." : "Check for updates"}
           </Button>
           {status?.state === "upToDate" && (
             <p role="status" className="text-sm" data-testid="up-to-date">
-              ShotHop is up to date.
+              You're up to date.
             </p>
           )}
           {status?.state === "error" && (
@@ -378,9 +398,9 @@ function UpdateSection({ updates }: { updates: UpdatesView }) {
           )}
         </>
       )}
-      {updates.error && (
+      {error && (
         <p role="alert" className="text-sm text-destructive">
-          {updates.error}
+          {error}
         </p>
       )}
     </div>

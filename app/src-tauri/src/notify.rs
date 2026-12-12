@@ -155,6 +155,27 @@ impl Notifier {
     }
 }
 
+impl Notifier {
+    /// Announces a newer ShotHop, once per version (the update manager
+    /// makes sure of that). Shown whatever the screenshot notification
+    /// setting; automatic update checks have their own switch.
+    pub fn update_available(&self, version: &str) {
+        let (title, body) = update_text(version);
+        let app_id = self.app_id.clone();
+        spawn("update notification", move || {
+            show_toast(&app_id, &title, &body, None)
+        });
+    }
+}
+
+/// Title and text of the "update available" notification.
+pub fn update_text(version: &str) -> (String, String) {
+    (
+        format!("ShotHop {version} is available"),
+        "Open ShotHop and choose Update now. Nothing is installed until you agree.".to_owned(),
+    )
+}
+
 fn spawn(name: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let started = std::thread::Builder::new()
         .name(format!("shothop-{name}"))
@@ -249,6 +270,13 @@ mod tests {
             latency_ms: 500,
             thumbnail: None,
         }
+    }
+
+    #[test]
+    fn update_text_names_the_version() {
+        let (title, body) = update_text("1.2.0");
+        assert_eq!(title, "ShotHop 1.2.0 is available");
+        assert!(body.contains("Update now"));
     }
 
     #[test]

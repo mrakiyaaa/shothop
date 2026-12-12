@@ -60,13 +60,16 @@ function App() {
   const [helpTopic, setHelpTopic] = useState<TroubleTopic | undefined>(undefined);
   const [pairOpen, setPairOpen] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
+  /** Settings opened from the tray's Check for updates: show the About section. */
+  const [settingsFocus, setSettingsFocus] = useState<"about" | undefined>(undefined);
   /** The first-run wizard was closed in this session (its save may still be running). */
   const [setupClosed, setSetupClosed] = useState(false);
 
   useShellEvents(
     (action) => {
       setShellError(null);
-      if (action === "settings") {
+      if (action === "settings" || action === "about") {
+        setSettingsFocus(action === "about" ? "about" : undefined);
         setScreen("settings");
       } else {
         // Keep the wizard (and Help opened from it) on screen.
@@ -76,6 +79,13 @@ function App() {
     },
     (message) => setShellError(message),
   );
+
+  const updateActions = {
+    onUpdate: () => void updates.download(),
+    onRestart: () => void updates.restart(),
+    onSkip: () => void updates.skip(),
+    onOpenPage: (version: string) => void updates.openPage(version),
+  };
 
   const firstRun = settings.view !== null && !settings.view.settings.setupDone && !setupClosed;
   const current: Screen = screen === "main" && firstRun ? "wizard" : screen;
@@ -197,9 +207,9 @@ function App() {
               status: updates.status,
               error: updates.error,
               onCheck: () => void updates.check(),
-              onInstall: () => void updates.install(),
-              onNotes: (version) => void updates.openNotes(version),
+              ...updateActions,
             }}
+            focus={settingsFocus}
           />
         )}
         {pairDialog}
@@ -231,7 +241,10 @@ function App() {
             size="icon"
             aria-label="Settings"
             title="Settings"
-            onClick={() => setScreen("settings")}
+            onClick={() => {
+              setSettingsFocus(undefined);
+              setScreen("settings");
+            }}
           >
             <Settings aria-hidden />
           </Button>
@@ -240,9 +253,8 @@ function App() {
 
       <UpdateBanner
         status={updates.status}
-        onInstall={() => void updates.install()}
-        onLater={() => void updates.dismiss()}
-        onNotes={(version) => void updates.openNotes(version)}
+        {...updateActions}
+        onLater={() => void updates.later()}
       />
       {updates.error && (
         <p role="alert" className="text-sm text-destructive" data-testid="update-command-error">

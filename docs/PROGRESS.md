@@ -1,6 +1,6 @@
 # ShotHop build progress
 RUN: ACTIVE
-CURRENT: Phase 7
+CURRENT: Phase 7.1
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -12,8 +12,9 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 4 Wi-Fi | DONE | #4 | 2026-12-12 | Gates pass locally and in CI. QR, pairing-code and cable-once flows, saved phones, reconnect every 4 s (15 s after 2 min), USB/Wi-Fi switch; tested against a fake phone network. Baseline now keyed by `ro.serialno` (survives Wi-Fi port changes). `adb mdns check`/`services` work with the bundled adb (docs/device-notes.md). Device tests not run (no phone). |
 | 5 App shell | DONE | #5 | 2026-12-12 | Gates pass locally and in CI. Tray (status icons, menu), single instance, start with Windows (`--minimized`), settings (`settings.json`), notifications with preview + chime, last-20 grid with copy again, image size 100/75/50%, strict CSP. Idle (simulated phone, release): own CPU 0.05-0.07%, own memory 29-34 MB; WebView2 total ~405 MB working set (docs/benchmarks.md). Device tests not run (no phone). |
 | 6 Wizard, help and safety | DONE | #6 | 2026-12-12 | Gates pass locally and in CI. First-run wizard (state machine; USB/Wi-Fi; Samsung, Huawei, other; test screenshot with paste check; `setupDone` in settings.json, hidden with `--minimized`), Help/troubleshooting, Wireless debugging reminder (banner + notification, once per session), rotating logs (`tauri-plugin-log`, scrubbed by `privacy::Redactor`), Export logs zip. Wizard pictures are placeholders. Device tests not run (no phone). |
-| 7 Packaging and release | TODO | | | |
-| 8 Landing page | TODO | | | |
+| 7 Packaging and release | DONE | #7 | 2026-12-12 | Gates pass locally and in CI. Version 0.1.0-beta.1 (one source: `tauri.conf.json`, `pnpm version:set`); new icon from `icons/icon.svg`. NSIS per-user installer + portable zip; updater (`tauri-plugin-updater`, Rust-driven, checks at start + daily, asks first, stops adb before installing, `requireSignedVersion`). Release run 49014402700 green; draft pre-release `v0.1.0-beta.1` holds installer, `.sig`, portable zip, `latest.json`, `SHA256SUMS.txt` (checksums verified). Silent `/S` install of the draft installer: per user, Start menu shortcut, app ran with bundled adb working (log), silent uninstall kept settings. Local updater test: prompt shown, then Install and restart updated 0.0.1 to 0.1.0-beta.1 with settings kept. Updater key pair: `%USERPROFILE%\.shothop-keys\` (outside the repo; also in secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Code signing skipped (no certificate). |
+| 7.1 Update banner | IN PROGRESS | | | |
+| 8 Landing page (Next.js) | TODO | | | |
 | 9 Hardening | TODO | | | |
 | 10 v1.0 release candidate | TODO | | | |
 
@@ -45,6 +46,15 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 6: connect over Wi-Fi, then choose USB (or Disconnect Wi-Fi): the "Turn off Wireless debugging" banner appears once; Don't remind me again turns it off (Settings > Wi-Fi). Connect over Wi-Fi again and quit from the tray: a Windows notification reminds you (only if not reminded earlier in the session). Not run (no phone).
 - Phase 6: Settings > Export logs: save the zip, open it and check `about.txt` and `logs/` hold nothing personal (automated test scans for the user name and home folder; a human look is still worthwhile).
 - Phase 6: HarmonyOS NEXT: confirm a HarmonyOS NEXT phone is not offered adb (as the troubleshooting text says), and whether HarmonyOS 2-4 models show Wireless debugging.
+- Phase 7: back up `%USERPROFILE%\.shothop-keys\` (updater private key and password) somewhere safe: if it's lost, installed copies can never update again.
+- Phase 7: review the draft release `v0.1.0-beta.1` (pre-release) and publish it when ready; publishing is a human step. Betas don't auto-update (GitHub's "latest" skips pre-releases); the first published stable release is what the updater will offer.
+- Phase 7: with the installed app and a phone, take a screenshot and check the notification shows "ShotHop" as the sender (installed app id `com.lakshitha.shothop`). Not run (no phone).
+- Phase 7: with a phone connected to the installed app, check screenshots copy and the bundled adb sees the phone from `%LOCALAPPDATA%\ShotHop` (only `adb version`/`start-server` were checked, via the log).
+- Phase 7: on a PC without developer tools (and on Windows 10), install the beta: SmartScreen warns (unsigned) with "More info > Run anyway"; the install needs no admin; the uninstaller's "Delete the application data" box removes settings.
+- Phase 7: after a stable release is published, check a real update from GitHub end to end (only a local server was used).
+- Phase 7: optional code signing: add `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` secrets (docs/releasing.md).
+- Phase 7.1: after the first stable (non-pre-release) release is published, check the real update path from GitHub with an installed older copy: banner within 6 hours or at next start, tray "Update available (X)", one Windows notification (not repeated after a restart), What's new shows the notes, Update now shows progress, Restart now reopens the new version with settings kept. Only a local server was used (`scripts/e2e-updater.ps1`).
+- Phase 7.1: look at the update banner states at 125% and 150% scaling and in dark mode (rendered in `docs/screens/main-update-*.png` at 100% light only).
 
 ## Blocked
 - (none)

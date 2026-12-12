@@ -11,11 +11,14 @@ function setup(
     saving?: boolean;
     logExport?: Partial<LogExportView>;
     updates?: Partial<UpdatesView>;
+    focus?: "about";
   } = {},
 ) {
   const onCheck = vi.fn();
-  const onInstall = vi.fn();
-  const onNotes = vi.fn();
+  const onUpdate = vi.fn();
+  const onRestart = vi.fn();
+  const onSkip = vi.fn();
+  const onOpenPage = vi.fn();
   const onSave = vi.fn();
   const onChooseFolder = vi.fn();
   const onBack = vi.fn();
@@ -38,10 +41,13 @@ function setup(
         status: updateStatus(),
         error: null,
         onCheck,
-        onInstall,
-        onNotes,
+        onUpdate,
+        onRestart,
+        onSkip,
+        onOpenPage,
         ...extra.updates,
       }}
+      focus={extra.focus}
     />,
   );
   return {
@@ -52,8 +58,10 @@ function setup(
     onHelp,
     onExportLogs,
     onCheck,
-    onInstall,
-    onNotes,
+    onUpdate,
+    onRestart,
+    onSkip,
+    onOpenPage,
   };
 }
 
@@ -62,6 +70,7 @@ function updateStatus(state: Partial<UpdateStatus> = {}): UpdateStatus {
     state: "idle",
     currentVersion: "0.1.0-beta.1",
     dismissed: false,
+    skipped: false,
     autoCheck: true,
     ...state,
   } as UpdateStatus;
@@ -86,7 +95,7 @@ describe("SettingsScreen updates", () => {
     expect(screen.getByRole("button", { name: "Checking..." })).toBeDisabled();
     cleanup();
     setup(settingsView(), { updates: { status: updateStatus({ state: "upToDate" }) } });
-    expect(screen.getByTestId("up-to-date")).toHaveTextContent("ShotHop is up to date.");
+    expect(screen.getByTestId("up-to-date")).toHaveTextContent("You're up to date.");
     cleanup();
     setup(settingsView(), {
       updates: { status: updateStatus({ state: "error", message: "Couldn't reach GitHub." }) },
@@ -94,19 +103,52 @@ describe("SettingsScreen updates", () => {
     expect(screen.getByTestId("update-error")).toHaveTextContent("Couldn't reach GitHub.");
   });
 
-  it("offers an available update even after Later, and installs only on request", () => {
-    const { onInstall, onNotes } = setup(settingsView(), {
-      updates: {
-        status: updateStatus({ state: "available", update: { version: "0.2.0" }, dismissed: true }),
-      },
+  it("offers an available update even after Later, and downloads only on request", () => {
+    const update = { version: "0.2.0", notes: "- Faster", critical: null };
+    const { onUpdate, onOpenPage } = setup(settingsView(), {
+      updates: { status: updateStatus({ state: "available", update, dismissed: true }) },
     });
     expect(screen.getByText("ShotHop 0.2.0 is available")).toBeInTheDocument();
-    expect(onInstall).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "What's new" }));
-    expect(onNotes).toHaveBeenCalledWith("0.2.0");
-    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
-    expect(onInstall).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Release page" }));
+    expect(onOpenPage).toHaveBeenCalledWith("0.2.0");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update now" }));
+    expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("offers Restart now and Try again too", () => {
+    const update = { version: "0.2.0", notes: "", critical: null };
+    const { onRestart } = setup(settingsView(), {
+      updates: { status: updateStatus({ state: "ready", update }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    expect(onRestart).toHaveBeenCalledOnce();
+    cleanup();
+    const { onUpdate } = setup(settingsView(), {
+      updates: { status: updateStatus({ state: "failed", update, message: "Stopped." }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("scrolls to About when opened from the tray's Check for updates", () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      setup(settingsView(), { focus: "about" });
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument();
+      cleanup();
+      scroll.mockClear();
+      setup(settingsView());
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });
 

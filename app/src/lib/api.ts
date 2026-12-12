@@ -165,7 +165,7 @@ export interface AppSettings {
   wifiReminder: boolean;
   /** The first-run wizard was finished or skipped. */
   setupDone: boolean;
-  /** Check for a newer ShotHop on start and once a day. */
+  /** Check for a newer ShotHop on start and every 6 hours. */
   checkUpdates: boolean;
 }
 
@@ -177,7 +177,7 @@ export interface SettingsView {
 }
 
 /** Screens the tray can ask the window to show. */
-export type ShellAction = "main" | "settings" | "pair";
+export type ShellAction = "main" | "settings" | "about" | "pair";
 /** Sent when the tray asks the window to show a screen. */
 export const SHELL_ACTION_EVENT = "shell-action";
 /** Sent with a plain-English error from a tray action. */
@@ -188,6 +188,10 @@ export const WIFI_REMINDER_EVENT = "wifi-reminder";
 /** Mirrors `UpdateInfo` in src-tauri/src/updater.rs. */
 export interface UpdateInfo {
   version: string;
+  /** Release notes from `latest.json` (may be empty). */
+  notes: string;
+  /** Set for a critical update: one line saying why. */
+  critical: string | null;
 }
 
 /** Mirrors `UpdateState` in src-tauri/src/updater.rs. */
@@ -197,14 +201,18 @@ export type UpdateState =
   | { state: "upToDate" }
   | { state: "available"; update: UpdateInfo }
   | { state: "downloading"; update: UpdateInfo; percent: number | null }
+  | { state: "ready"; update: UpdateInfo }
   | { state: "installing"; update: UpdateInfo }
+  | { state: "failed"; update: UpdateInfo; message: string }
   | { state: "error"; message: string };
 
 /** Mirrors `UpdateStatus` in src-tauri/src/updater.rs. */
 export type UpdateStatus = UpdateState & {
   currentVersion: string;
-  /** "Later" was chosen for the version on offer: no banner this session. */
+  /** "Later" (24 hours) or "Skip this version" hides the banner. Never for a critical update. */
   dismissed: boolean;
+  /** "Skip this version" was chosen for the version on offer. */
+  skipped: boolean;
   /** Automatic checks are on. */
   autoCheck: boolean;
 };
@@ -225,17 +233,27 @@ export function checkForUpdates(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("check_for_updates");
 }
 
-/** Downloads and installs the update on offer; ShotHop closes and reopens. */
-export function installUpdate(): Promise<UpdateStatus> {
-  return invoke<UpdateStatus>("install_update");
+/** "Update now" / "Try again": downloads the update and checks its signature. Installs nothing. */
+export function downloadUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("download_update");
 }
 
-/** "Later": no update banner for this version until ShotHop restarts. */
+/** "Restart now": installs the downloaded update; ShotHop closes and reopens. */
+export function restartToUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("restart_to_update");
+}
+
+/** "Later": no update banner for this version for 24 hours. */
 export function dismissUpdate(): Promise<UpdateStatus> {
   return invoke<UpdateStatus>("dismiss_update");
 }
 
-/** Opens the release notes of `version` in the browser. */
+/** "Skip this version": no banner until the next version. */
+export function skipUpdate(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("skip_update");
+}
+
+/** Opens the release page of `version` (notes and downloads) in the browser. */
 export function openReleaseNotes(version: string): Promise<void> {
   return invoke<void>("open_release_notes", { version });
 }

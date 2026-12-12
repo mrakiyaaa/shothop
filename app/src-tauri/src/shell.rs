@@ -18,8 +18,9 @@ use crate::reminder::{WIFI_REMINDER_EVENT, WifiReminder};
 use crate::screenshot::save::default_save_dir;
 use crate::settings::{AppSettings, JsonStore, SETTINGS_FILE, SETTINGS_KEY, SettingsManager};
 use crate::tray::{TrayIconKind, TrayInputs, TrayView, ids, render_icon, tray_view};
+use crate::updater::{UPDATES_FILE, UPDATES_KEY};
 
-/// Event telling the window to show a screen: `"main"`, `"settings"` or `"pair"`.
+/// Event telling the window to show a screen: `"main"`, `"settings"`, `"about"` or `"pair"`.
 pub const SHELL_ACTION_EVENT: &str = "shell-action";
 /// Event carrying a plain-English error from a tray action.
 pub const SHELL_ERROR_EVENT: &str = "shell-error";
@@ -45,6 +46,15 @@ impl<R: Runtime> TauriJsonStore<R> {
             app,
             file: SETTINGS_FILE,
             key: SETTINGS_KEY,
+        }
+    }
+
+    /// What the user chose about updates (`updates.json`).
+    pub fn updates(app: AppHandle<R>) -> Self {
+        Self {
+            app,
+            file: UPDATES_FILE,
+            key: UPDATES_KEY,
         }
     }
 }
@@ -131,7 +141,7 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
-/// Shows the window on the given screen (`"settings"`, `"pair"` or `"main"`).
+/// Shows the window on the given screen (`"settings"`, `"about"`, `"pair"` or `"main"`).
 pub fn open_screen(app: &AppHandle, screen: &str) {
     show_main_window(app);
     if let Err(e) = app.emit(SHELL_ACTION_EVENT, screen) {
@@ -145,6 +155,7 @@ pub struct AppTray {
     status: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     mode: MenuItem<Wry>,
+    update: MenuItem<Wry>,
     icons: HashMap<TrayIconKind, Image<'static>>,
     inputs: Mutex<TrayInputs>,
     /// What's on screen now.
@@ -163,6 +174,7 @@ impl AppTray {
         let pair = MenuItem::with_id(app, ids::PAIR, "Pair new phone...", true, None::<&str>)?;
         let open = MenuItem::with_id(app, ids::OPEN, "Open ShotHop", true, None::<&str>)?;
         let settings = MenuItem::with_id(app, ids::SETTINGS, "Settings", true, None::<&str>)?;
+        let update = MenuItem::with_id(app, ids::UPDATE, &view.update_label, true, None::<&str>)?;
         let quit = MenuItem::with_id(app, ids::QUIT, "Quit ShotHop", true, None::<&str>)?;
         let menu = Menu::with_items(
             app,
@@ -175,6 +187,7 @@ impl AppTray {
                 &PredefinedMenuItem::separator(app)?,
                 &open,
                 &settings,
+                &update,
                 &PredefinedMenuItem::separator(app)?,
                 &quit,
             ],
@@ -217,6 +230,7 @@ impl AppTray {
             status,
             pause,
             mode,
+            update,
             icons,
             inputs: Mutex::new(TrayInputs::default()),
             shown: Mutex::new(Some(view)),
@@ -285,6 +299,9 @@ impl AppTray {
         if old.map(|o| o.mode_label) != Some(view.mode_label) {
             let _ = self.mode.set_text(view.mode_label);
         }
+        if old.map(|o| &o.update_label) != Some(&view.update_label) {
+            let _ = self.update.set_text(&view.update_label);
+        }
         *shown = Some(view);
     }
 
@@ -321,6 +338,23 @@ fn on_menu(app: &AppHandle, id: &str) {
         ids::PAIR => open_screen(app, "pair"),
         ids::OPEN => open_screen(app, "main"),
         ids::SETTINGS => open_screen(app, "settings"),
+        ids::UPDATE => {
+            let waiting = app
+                .try_state::<AppTray>()
+                .is_some_and(|t| t.inputs().update.is_some());
+            if waiting {
+                // The banner on the main screen offers it.
+                open_screen(app, "main");
+            } else {
+                // Settings > About shows "Checking...", then the result.
+                open_screen(app, "about");
+                if let Some(updates) = app.try_state::<AppUpdates>().map(|u| u.inner().clone()) {
+                    tauri::async_runtime::spawn(async move {
+                        updates.check(true).await;
+                    });
+                }
+            }
+        }
         ids::QUIT => app.exit(0),
         _ => {}
     }

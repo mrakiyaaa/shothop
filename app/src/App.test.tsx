@@ -51,6 +51,7 @@ function answer(custom: Record<string, unknown>) {
       state: "idle",
       currentVersion: "0.1.0-beta.1",
       dismissed: false,
+      skipped: false,
       autoCheck: true,
     },
     ...custom,
@@ -209,35 +210,72 @@ describe("App", () => {
     await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(8));
   });
 
-  it("offers an update from the core and installs only after the user agrees", async () => {
+  it("offers an update and installs only after Update now and Restart now", async () => {
+    const update = { version: "0.2.0", notes: "- Faster", critical: null };
     const offer = {
       state: "available",
-      update: { version: "0.2.0" },
+      update,
       currentVersion: "0.1.0-beta.1",
       dismissed: false,
+      skipped: false,
       autoCheck: true,
     };
     answer({
       adb_version: version,
       get_status: status(),
-      install_update: { ...offer, state: "installing" },
+      download_update: { ...offer, state: "ready" },
+      restart_to_update: { ...offer, state: "installing" },
       dismiss_update: { ...offer, dismissed: true },
+      skip_update: { ...offer, dismissed: true, skipped: true },
     });
     render(<App />);
     await screen.findByText("No phone connected");
     expect(screen.queryByTestId("update-banner")).not.toBeInTheDocument();
     act(() => handlers["update-status"]?.({ payload: offer }));
     expect(screen.getByTestId("update-banner")).toHaveTextContent("ShotHop 0.2.0 is available");
-    expect(invoke).not.toHaveBeenCalledWith("install_update");
+    expect(invoke).not.toHaveBeenCalledWith("download_update");
     fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("dismiss_update"));
     await waitFor(() => expect(screen.queryByTestId("update-banner")).not.toBeInTheDocument());
-    // A later status (for example after a restart) offers it again.
+    // A later status (24 hours on) offers it again.
     act(() => handlers["update-status"]?.({ payload: offer }));
-    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("install_update"));
+    fireEvent.click(screen.getByRole("button", { name: "Update now" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("download_update"));
+    // Progress arrives as events.
+    act(() =>
+      handlers["update-status"]?.({ payload: { ...offer, state: "downloading", percent: 60 } }),
+    );
+    expect(screen.getByRole("progressbar")).toHaveAttribute("value", "60");
+    act(() => handlers["update-status"]?.({ payload: { ...offer, state: "ready" } }));
+    expect(invoke).not.toHaveBeenCalledWith("restart_to_update");
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("restart_to_update"));
     await waitFor(() =>
       expect(screen.getByTestId("update-banner")).toHaveTextContent("Installing ShotHop 0.2.0"),
     );
+  });
+
+  it("skips a version from What's new", async () => {
+    const update = { version: "0.2.0", notes: "- Faster", critical: null };
+    const offer = {
+      state: "available",
+      update,
+      currentVersion: "0.1.0-beta.1",
+      dismissed: false,
+      skipped: false,
+      autoCheck: true,
+    };
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_update_status: offer,
+      skip_update: { ...offer, dismissed: true, skipped: true },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "What's new" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip this version" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("skip_update"));
+    await waitFor(() => expect(screen.queryByTestId("update-banner")).not.toBeInTheDocument());
   });
 
   it("shows the last copied screenshot and follows pipeline-status events", async () => {
@@ -482,6 +520,16 @@ describe("App", () => {
     emitShell("shell-action", "pair");
     expect(await screen.findByRole("dialog", { name: "Pair over Wi-Fi" })).toBeInTheDocument();
     expect(screen.getByTestId("status-card")).toBeInTheDocument();
+  });
+
+  it("the tray's Check for updates opens Settings at About", async () => {
+    answer({ adb_version: version, get_status: status() });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    await waitFor(() => expect(handlers["shell-action"]).toBeDefined());
+    emitShell("shell-action", "about");
+    expect(await screen.findByRole("heading", { name: "About" })).toBeInTheDocument();
+    expect(screen.getByTestId("app-version")).toHaveTextContent("ShotHop 0.1.0-beta.1");
   });
 
   it("shows errors from the tray", async () => {

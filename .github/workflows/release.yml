@@ -29,6 +29,11 @@ jobs:
           # The whole history, for the notes since the previous tag.
           fetch-depth: 0
 
+      # checkout can leave the tag lightweight; the notes read the annotated
+      # tag's message (where a release is marked [critical]).
+      - name: Fetch the annotated tag
+        run: git fetch --force origin "+refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
+
       - name: Tag matches the app version
         run: node scripts/version.mjs check ${{ github.ref_name }}
 

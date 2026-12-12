@@ -90,9 +90,15 @@ const updateIdle = {
   state: "upToDate",
   currentVersion: "0.1.0-beta.1",
   dismissed: false,
+  skipped: false,
   autoCheck: true,
 };
-const updateOffer = { ...updateIdle, state: "available", update: { version: "0.2.0" } };
+const updateInfo = {
+  version: "0.2.0",
+  notes: "Changes:\n- Faster copies over Wi-Fi\n- Fixes a crash when the phone is unplugged",
+  critical: null,
+};
+const updateOffer = { ...updateIdle, state: "available", update: updateInfo };
 
 const base = {
   adb_version: { adb: "1.0.41", platformTools: "37.0.3-16887417" },
@@ -216,6 +222,41 @@ const scenes = [
   { name: "settings-dark", action: "settings", scheme: "dark", replies: {} },
   { name: "pair-qr", action: "pair", replies: {} },
   { name: "main-update-available", replies: { get_update_status: updateOffer } },
+  {
+    name: "main-update-whats-new",
+    clicks: ["What's new"],
+    replies: { get_update_status: updateOffer },
+  },
+  {
+    name: "main-update-downloading",
+    replies: { get_update_status: { ...updateOffer, state: "downloading", percent: 42 } },
+  },
+  {
+    name: "main-update-ready",
+    replies: { get_update_status: { ...updateOffer, state: "ready" } },
+  },
+  {
+    name: "main-update-failed",
+    replies: {
+      get_update_status: {
+        ...updateOffer,
+        state: "failed",
+        message: "The download stopped. Check your internet connection and try again.",
+      },
+    },
+  },
+  {
+    name: "main-update-critical",
+    replies: {
+      get_update_status: {
+        ...updateOffer,
+        update: {
+          ...updateInfo,
+          critical: "Fixes screenshots not being copied after Windows wakes from sleep.",
+        },
+      },
+    },
+  },
   {
     name: "settings-update-available",
     action: "settings",

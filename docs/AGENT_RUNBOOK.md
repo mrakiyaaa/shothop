@@ -4,7 +4,8 @@ This file is the single source of instructions for building ShotHop from the Pha
 
 - Product: **ShotHop**, a Windows tray app that copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi.
 - Owner: Akila Lakshitha (personal open-source project). App identifier: `com.lakshitha.shothop`.
-- Repo layout: `app/` (Tauri 2 + React + TypeScript), `site/` (Astro landing page), `docs/`, `scripts/`.
+- Repo layout: `app/` (Tauri 2 + React + TypeScript), `web/` (Next.js landing page, deployed on Vercel), `docs/`, `scripts/`.
+- Plan change (after Phase 7): **Phase 7.1 adds an in-app update banner**, and the landing page moved from Astro in `site/` (GitHub Pages) to **Next.js in `web/` (Vercel)**. Phase 8 removes `site/` and builds `web/`. Phases 1–7 are unchanged.
 
 ---
 
@@ -35,7 +36,9 @@ This file is the single source of instructions for building ShotHop from the Pha
       "WebFetch(domain:dl.google.com)",
       "WebFetch(domain:v2.tauri.app)",
       "WebFetch(domain:docs.rs)",
-      "WebFetch(domain:docs.astro.build)",
+      "WebFetch(domain:nextjs.org)",
+      "WebFetch(domain:vercel.com)",
+      "WebFetch(domain:ui.shadcn.com)",
       "WebFetch(domain:github.com)",
       "WebFetch(domain:developer.android.com)"
     ],
@@ -59,7 +62,7 @@ If auto mode isn't available on your plan, change `defaultMode` to `"acceptEdits
 **Recommended: one fresh Claude Code session per phase.** This keeps each phase's context clean. Run in PowerShell from the repo root:
 
 ```powershell
-foreach ($n in 1..10) {
+foreach ($n in @("1","2","3","4","5","6","7","7.1","8","9","10")) {
   claude -p "Read docs/AGENT_RUNBOOK.md. Follow Part B, then run Part C for Phase $n only. Do not ask me anything. Stop when Phase $n is merged into master and docs/PROGRESS.md is updated." --permission-mode auto
   if ($LASTEXITCODE -ne 0) { Write-Host "Phase $n exited with an error"; break }
   if (Select-String -Path docs/PROGRESS.md -Pattern "RUN: STOPPED" -Quiet) { Write-Host "Agent stopped the run. See docs/PROGRESS.md"; break }
@@ -80,6 +83,7 @@ The agent stops short of these on purpose, because they're your decisions or nee
 - Checking anything listed under "Needs a human check" in `docs/FINAL_REPORT.md` (for example QR pairing, which needs a person to scan the code).
 - Buying a code-signing certificate, if you want signed installers.
 - Taking real phone photos for the setup wizard.
+- Connecting the repo to Vercel and adding your domain (steps in `docs/deploying-web.md`).
 
 ---
 
@@ -95,7 +99,7 @@ The agent stops short of these on purpose, because they're your decisions or nee
 
 | Topic | Decision |
 | --- | --- |
-| Stack | Tauri 2, Rust core, React + TypeScript + Vite, pnpm workspaces; Astro for `site/` |
+| Stack | Tauri 2, Rust core, React + TypeScript + Vite, pnpm workspaces; Next.js (App Router) for `web/` |
 | License | MIT, copyright Akila Lakshitha |
 | UI kit | Tailwind CSS + shadcn/ui |
 | Clipboard | Rust side (`arboard` + `image` crates, or Tauri clipboard plugin if better) |
@@ -103,7 +107,7 @@ The agent stops short of these on purpose, because they're your decisions or nee
 | Installer | NSIS, per-user (no admin) + portable zip |
 | Signing | Unsigned builds; signing step runs only when signing secrets exist |
 | Updater | `tauri-plugin-updater` with GitHub Releases `latest.json` |
-| Landing page hosting | GitHub Pages workflow (activates when the repo becomes public) |
+| Landing page hosting | Vercel, Root Directory `web`. The human connects the repo to Vercel; the agent never deploys to or logs in to Vercel |
 | Branches | Work on `develop`; release branch is `master` |
 
 ### B3. Progress file (`docs/PROGRESS.md`)
@@ -171,7 +175,7 @@ pnpm lint
 pnpm test
 cd app/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cd ../..
 pnpm --filter app tauri build --debug --no-bundle
-pnpm --filter site build
+pnpm --filter web lint && pnpm --filter web build   # before Phase 8 replaces site/: pnpm --filter site build
 # From Phase 3 on, when a phone is connected (adb devices shows "device"):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1
 ```
@@ -378,23 +382,59 @@ Each phase below lists its goal, what to build, the tests to write and its "Done
 
 ---
 
-### Phase 8: Landing page (`site/`)
+### Phase 7.1: Update banner (FR-21)
+
+Goal: when a new version is published on GitHub Releases, every installed copy of ShotHop shows a clear banner so the user can update in one click. Shipping an update must be as simple as publishing a release.
+
+**Step 1: check what Phase 7 already built.** Read the updater code and UI from Phase 7 and compare it with the list below. If a requirement is already met and tested, keep it and don't rebuild it. Build only what's missing, and record what was already there in the PR body. Add a row "7.1 Update banner" to `docs/PROGRESS.md`.
 
 **Build**
+- **Checks:** on app start, then every 6 hours while running, plus a "Check for updates" button in Settings > About and in the tray menu. Uses `tauri-plugin-updater` and the `latest.json` from Phase 7. Network errors fail quietly (logged, no banner), and the manual check shows "You're up to date" or the error.
+- **Banner** at the top of the main window when a newer version exists: "ShotHop 1.2.0 is available" with **Update now**, **What's new** (opens the release notes from `latest.json` in a small dialog) and **Later**.
+- **Tray:** the menu shows "Update available (1.2.0)" while one is waiting. Show one Windows notification per new version, never repeated.
+- **Update now:** download with a progress bar inside the banner, verify the signature (the updater does this), then show "Restart to finish updating" with a **Restart now** button. Never restart without the user's click.
+- **Later:** hides the banner for 24 hours, or until a newer version appears. **Skip this version** (in the What's new dialog) hides it until the next version.
+- **Critical updates:** if the release notes contain the marker `[critical]`, the banner can't be dismissed with Later for the rest of the session, and it explains why in one line taken from the notes.
+- **Errors:** download or install failures show a short message in the banner with **Try again** and a link to the release page for a manual download.
+- **Only real releases count:** draft and pre-release GitHub releases never trigger the banner, so a draft can be reviewed safely first.
+- **`docs/releasing.md`:** add a section "Ship an update in 4 steps": bump the version, tag `vX.Y.Z` on `master`, wait for the draft release, review the notes and click **Publish**. Every running copy sees the banner within 6 hours, or at next start. Note that the update endpoint needs the repo to be public (private repo release files need sign-in), and how to mark a release `[critical]`.
+
+**Tests**
+- Component tests for every banner state: hidden, available, downloading (with progress), ready to restart, error with Try again, critical.
+- Logic tests with fake timers and a mocked updater: start-up check, the 6-hour interval, Later (24 h), Skip this version, one notification per version, critical marker, drafts and pre-releases ignored, network failure stays quiet.
+- Integration test: serve a test `latest.json` and a signed test bundle from a local HTTP server, point a debug build at it, and check that the app finds the update, downloads it and verifies the signature. A bundle with a bad signature must be refused.
+
+**Done when:** all of the above pass, plus the gates and CI.
+
+---
+
+### Phase 8: Landing page (Next.js in `web/`, deployed on Vercel)
+
+**Step 1: update the runbook and remove the Astro scaffold**
+- If this runbook isn't already the version in `docs/AGENT_RUNBOOK.md`, commit it there first (`docs: switch landing page to Next.js on Vercel`) and record the change in `docs/DECISIONS.md`.
+- Delete `site/`, remove it from `pnpm-workspace.yaml`, and remove every reference to `site/` in CI, lint configs, root scripts, `.gitignore`, `README.md` and `CLAUDE.md`. Update `CLAUDE.md` with the `web/` layout and commands.
+- Rename Phase 8 in `docs/PROGRESS.md` to "Landing page (Next.js)".
+
+**Build**
+- Scaffold `web/` non-interactively with create-next-app: TypeScript, Tailwind, ESLint, App Router, `src/` dir, pnpm (check `pnpm create next-app@latest --help` for the right flags). Add `web` to `pnpm-workspace.yaml`. Add shadcn/ui.
 - **Home:** a hero with the one-line promise "Take a screenshot on your phone. Paste it on your PC.", a demo video/GIF placeholder, how it works in 3 steps, features, a Download for Windows button, an FAQ and a GitHub link.
 - **Setup guide page:** Samsung, Huawei and other Android phones; USB and Wi-Fi.
 - **Privacy page:** no accounts, no cloud, screenshots never leave your PC.
-- **Changelog page** built from GitHub Releases at build time.
-- **Download button** resolves the latest release file from the GitHub API at build time and shows its version and size, with a fallback link to the Releases page. It must build even while the repo is private (fall back gracefully when the API returns nothing).
-- **SEO and quality:** titles, descriptions, an Open Graph image, sitemap, `robots.txt`; responsive; light and dark; no tracking.
-- **Brand:** name, logo and colours in one config file. Footer: "Made by Akila Lakshitha" with a link to his GitHub profile.
-- **Deploy workflow:** GitHub Pages on pushes to `master` that touch `site/` and after each release. Document in `docs/releasing.md` that Pages activates when the repo is public.
+- **Changelog page** from GitHub Releases.
+- **Download button and changelog:** fetch the latest release from the GitHub API on the server with revalidation (for example once an hour). Show version and file size. Fall back to a link to the Releases page when the API returns nothing (private repo, no releases, rate limit). Support an optional `GITHUB_TOKEN` env var, never required.
+- **Static-first:** every page builds as static or ISR. No analytics, no tracking, no cookies.
+- **SEO:** the Next.js metadata API, an Open Graph image (`next/og`), `sitemap.ts`, `robots.ts`.
+- **Brand:** name, logo and colours in one config file, matching the desktop app's theme colours. Footer: "Made by Akila Lakshitha" with a link to his GitHub profile.
+- Responsive, light and dark, accessible (keyboard, contrast).
+- **CI:** lint and build `web/` in the existing workflow, with a pnpm cache for the Next.js build.
+- **`docs/deploying-web.md`:** step-by-step Vercel setup for the human: import the GitHub repo, set Root Directory to `web`, framework Next.js (auto-detected), keep skipping of unaffected projects on so desktop-app-only commits don't redeploy the site, the optional `GITHUB_TOKEN` env var, and adding a custom domain.
 
 **Tests**
-- `pnpm --filter site build` passes; a link checker finds no broken internal links.
-- Lighthouse on the built site (`pnpm dlx lighthouse` with headless Chrome against `pnpm --filter site preview`): 95+ on all four scores. Record the scores in the PR body.
+- Vitest + Testing Library: the download button (latest release, no release, API failure) and the changelog parser.
+- Playwright smoke tests against `next build && next start`: every page loads with no console errors, all internal links work, and the download button shows a working link or the fallback.
+- Lighthouse (headless Chrome) on Home and Setup guide: 95+ on all four scores. Record the scores in the PR body.
 
-**Done when:** all of the above pass, plus the gates and CI.
+**Done when:** `site/` is gone, all of the above pass, plus the gates and CI. The agent doesn't deploy; Vercel deployment is the human's step.
 
 ---
 
@@ -405,7 +445,7 @@ Each phase below lists its goal, what to build, the tests to write and its "Done
 2. Close the gaps: add automated tests for any untested FR where automation is possible.
 3. Soak test: 10,000 simulated screenshots plus random disconnects; 0 missed, 0 duplicates, no memory growth over 1%.
 4. Fault injection: adb crashes mid-pull, adb missing, disk full on the save folder, clipboard locked by another app, corrupt image file. Each must produce a clear message and recovery, never a crash.
-5. A full review against B7 across the whole codebase, not just the last diff.
+5. A full review against B7 across the whole codebase (`app/` and `web/`), not just the last diff. Include `web/` in `docs/test-plan.md`.
 6. Re-measure performance (`docs/benchmarks.md`).
 7. Fix everything found, each fix with a regression test.
 
@@ -423,7 +463,7 @@ Each phase below lists its goal, what to build, the tests to write and its "Done
    - Benchmarks (latency USB and Wi-Fi, idle CPU, memory).
    - Open issues by severity.
    - "Needs a human check" list, copied from `PROGRESS.md`.
-   - **Human launch checklist:** review the draft release, make the repo public (`gh repo edit --visibility public --accept-visibility-change-consequences`), publish the release, enable GitHub Pages, and post the landing page link.
+   - **Human launch checklist:** review the draft release, make the repo public (`gh repo edit --visibility public --accept-visibility-change-consequences`), publish the release, connect the repo to Vercel following `docs/deploying-web.md`, add the custom domain, and post the landing page link.
 5. Set `RUN: COMPLETE` in `docs/PROGRESS.md`, commit and push through the normal PR.
 
 ---
@@ -458,7 +498,7 @@ Use this to write `docs/requirements.md` if it's missing. If it exists, it takes
 | FR-18 | Run in the system tray; optional start with Windows | Must |
 | FR-19 | adb bundled; nothing else to install | Must |
 | FR-20 | First-run wizard for Samsung and Huawei, ending with a test screenshot | Must |
-| FR-21 | Update check via GitHub Releases; install after the user agrees | Should |
+| FR-21 | Update check via GitHub Releases with an in-app update banner; install after the user agrees | Should |
 | FR-22 | Export logs for bug reports | Should |
 | FR-23 | Remind to turn off Wireless debugging; end Wi-Fi sessions on exit | Should |
 
