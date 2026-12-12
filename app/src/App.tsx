@@ -1,49 +1,45 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
+import { type AdbVersion, errorMessage, getAdbVersion } from "./lib/api";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+type AdbState =
+  { kind: "loading" } | { kind: "ready"; version: AdbVersion } | { kind: "error"; message: string };
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+function formatVersion(v: AdbVersion): string {
+  return v.platformTools ? `${v.adb} (Platform-Tools ${v.platformTools})` : v.adb;
+}
+
+function App() {
+  const [adb, setAdb] = useState<AdbState>({ kind: "loading" });
+
+  useEffect(() => {
+    let active = true;
+    getAdbVersion()
+      .then((version) => {
+        if (active) setAdb({ kind: "ready", version });
+      })
+      .catch((error: unknown) => {
+        if (active) setAdb({ kind: "error", message: errorMessage(error) });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
+      <h1>ShotHop</h1>
+      <p className="tagline">Take a screenshot on your phone. Paste it on your PC.</p>
+      <p className="status" role="status" aria-live="polite">
+        {adb.kind === "loading" && "Checking the bundled adb..."}
+        {adb.kind === "ready" && (
+          <>
+            Bundled adb version{" "}
+            <strong data-testid="adb-version">{formatVersion(adb.version)}</strong>
+          </>
+        )}
+        {adb.kind === "error" && <span className="error">Could not run adb: {adb.message}</span>}
+      </p>
     </main>
   );
 }
