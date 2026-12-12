@@ -1,14 +1,21 @@
 {
   "name": "shothop",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi",
+  "license": "MIT",
+  "author": "Akila Lakshitha",
+  "repository": "github:mrakiyaaa/shothop",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "pnpm --filter app tauri dev",
+    "dev:site": "pnpm --filter site dev",
+    "build": "pnpm --filter app tauri build && pnpm --filter site build",
+    "build:debug": "pnpm --filter app tauri build --debug --no-bundle",
+    "lint": "pnpm --filter app --filter site lint",
+    "test": "pnpm --filter app test",
+    "format": "pnpm --filter app --filter site format",
+    "fetch-adb": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-adb.ps1"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
