@@ -16,7 +16,14 @@ import {
   deviceName,
   transportLabel,
 } from "@/lib/api";
-import { BRANDS, type GuideStep, brandName, phoneSteps, screenshotHint } from "@/lib/phoneGuides";
+import {
+  BRANDS,
+  type GuideStep,
+  allowStep,
+  brandName,
+  phoneSteps,
+  screenshotHint,
+} from "@/lib/phoneGuides";
 import { type TroubleTopic, topicFor } from "@/lib/troubleshooting";
 import {
   STEPS,
@@ -220,6 +227,12 @@ function ConnectStep({
   return (
     <div className="space-y-3" data-testid="wizard-connect" data-connect={state.connect}>
       {line}
+      {method === "usb" &&
+        (state.connect === "waiting" || state.connect === "needs_authorization") && (
+          <ul>
+            <Guide step={allowStep} />
+          </ul>
+        )}
       {method === "wifi" && state.connect !== "connected" && (
         <div className="flex flex-wrap gap-2">
           <Button onClick={onPair} disabled={busy}>

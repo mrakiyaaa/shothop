@@ -65,6 +65,8 @@ const settings = {
     startWithWindows: true,
     imageScale: 75,
     customFolders: ["/sdcard/Download/Screenshots"],
+    wifiReminder: true,
+    setupDone: true,
   },
   defaultSaveFolder: "C:\\Users\\You\\Pictures\\ShotHop",
 };
@@ -203,7 +205,46 @@ const scenes = [
   { name: "settings", action: "settings", replies: {} },
   { name: "settings-dark", action: "settings", scheme: "dark", replies: {} },
   { name: "pair-qr", action: "pair", replies: {} },
+  { name: "main-wifi-reminder", events: [["wifi-reminder", null]], replies: {} },
+  { name: "help", clicks: ["Help", { text: "Stuck on" }], replies: {} },
+  { name: "wizard-welcome", ...wizard([]) },
+  { name: "wizard-welcome-dark", scheme: "dark", ...wizard([]) },
+  { name: "wizard-phone-samsung-usb", ...wizard(["Get started", /^USB cable/, /^Samsung/]) },
+  { name: "wizard-phone-huawei-wifi", ...wizard(["Get started", /^Wi-Fi/, /^Huawei/]) },
+  {
+    name: "wizard-connect-allow",
+    ...wizard(["Get started", /^USB cable/, /^Samsung/, "Next"], {
+      get_status: {
+        state: "needs_authorization",
+        devices: [{ ...samsung, state: "unauthorized" }],
+        active: { ...samsung, state: "unauthorized" },
+        message: "Unlock your phone and tap Allow.",
+      },
+    }),
+  },
+  {
+    name: "wizard-test-copied",
+    ...wizard(["Get started", /^USB cable/, /^Samsung/, "Next", "Next"]),
+    events: [
+      [
+        "pipeline-status",
+        { paused: false, lastCopied: { ...history(1)[0], id: 99 }, lastError: null },
+      ],
+    ],
+  },
 ];
+
+/** A scene in the first-run wizard, after clicking `clicks`. */
+function wizard(clicks, replies = {}) {
+  return {
+    waitFor: "setup-wizard",
+    clicks,
+    replies: {
+      get_settings: { ...settings, settings: { ...settings.settings, setupDone: false } },
+      ...replies,
+    },
+  };
+}
 
 /** Runs in the page before the app: a fake `window.__TAURI_INTERNALS__`. */
 function installFakeCore(replies) {
@@ -274,11 +315,23 @@ try {
     page.on("pageerror", (e) => problems.push(e.message));
     await page.addInitScript(installFakeCore, { ...base, ...scene.replies });
     await page.goto(url);
-    await page.getByTestId("status-card").waitFor();
+    await page.getByTestId(scene.waitFor ?? "status-card").waitFor();
     await page.waitForTimeout(300);
     if (scene.action) {
       await page.evaluate((a) => window.__emit("shell-action", a), scene.action);
       await page.waitForTimeout(500);
+    }
+    for (const click of scene.clicks ?? []) {
+      const target =
+        typeof click === "object" && "text" in click
+          ? page.getByText(click.text)
+          : page.getByRole("button", { name: click });
+      await target.first().click();
+      await page.waitForTimeout(150);
+    }
+    for (const [event, payload] of scene.events ?? []) {
+      await page.evaluate(([e, p]) => window.__emit(e, p), [event, payload]);
+      await page.waitForTimeout(300);
     }
     for (let i = 0; i < (scene.focusTabs ?? 0); i++) await page.keyboard.press("Tab");
     await page.screenshot({

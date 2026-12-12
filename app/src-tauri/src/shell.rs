@@ -82,11 +82,19 @@ pub fn show_wifi_reminder(app: &AppHandle) {
     if let Err(e) = app.emit(WIFI_REMINDER_EVENT, ()) {
         log::warn!("couldn't send the Wireless debugging reminder to the window: {e}");
     }
-    let hidden = app
-        .get_webview_window(MAIN_WINDOW)
-        .is_none_or(|w| !w.is_visible().unwrap_or(false));
-    if hidden && let Some(notifier) = app.try_state::<Arc<Notifier>>() {
-        notifier.wifi_reminder(false);
+    // Checked on the main thread: asking from a core thread would block
+    // until the main thread is free, which it isn't while quitting.
+    let handle = app.clone();
+    let posted = app.run_on_main_thread(move || {
+        let hidden = handle
+            .get_webview_window(MAIN_WINDOW)
+            .is_none_or(|w| !w.is_visible().unwrap_or(false));
+        if hidden && let Some(notifier) = handle.try_state::<Arc<Notifier>>() {
+            notifier.wifi_reminder(false);
+        }
+    });
+    if posted.is_err() {
+        log::warn!("couldn't show the Wireless debugging reminder");
     }
 }
 

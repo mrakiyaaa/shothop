@@ -80,7 +80,8 @@ const usbSteps: Record<WizardBrand, GuideStep[]> = {
   ],
 };
 
-const allowStep: GuideStep = {
+/** Plugging in and tapping Allow. */
+export const allowStep: GuideStep = {
   text: "Plug the phone into this PC with a data cable and unlock it. When it asks **Allow USB debugging?**, tick **Always allow from this computer** and tap **Allow**.",
   image: { src: allowUsbDebugging, alt: "The Allow USB debugging prompt on the phone" },
 };
