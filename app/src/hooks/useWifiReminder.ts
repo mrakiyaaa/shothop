@@ -4,6 +4,8 @@ import { onWifiReminder } from "@/lib/api";
 export interface WifiReminderState {
   /** The reminder is showing. */
   visible: boolean;
+  /** Shows it (asked for before the window's page loaded). */
+  show: () => void;
   dismiss: () => void;
 }
 
@@ -26,6 +28,7 @@ export function useWifiReminder(): WifiReminderState {
     };
   }, []);
 
+  const show = useCallback(() => setVisible(true), []);
   const dismiss = useCallback(() => setVisible(false), []);
-  return { visible, dismiss };
+  return { visible, show, dismiss };
 }

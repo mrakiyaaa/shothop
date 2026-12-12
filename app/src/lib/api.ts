@@ -412,6 +412,22 @@ export function onShellError(handler: (message: string) => void): Promise<Unlist
   return listen<string>(SHELL_ERROR_EVENT, (event) => handler(event.payload));
 }
 
+/** Mirrors `PendingRequests` in src-tauri/src/window.rs. */
+export interface PendingShellRequests {
+  action: ShellAction | null;
+  error: string | null;
+  wifiReminder: boolean;
+}
+
+/**
+ * Collects what was asked of the window before its page listened (the window
+ * is created when opened). Call once, after subscribing to the shell events;
+ * later requests arrive as events.
+ */
+export function takeShellRequests(): Promise<PendingShellRequests> {
+  return invoke<PendingShellRequests>("take_shell_requests");
+}
+
 /** The name to show for a phone. */
 export function deviceName(device: Device): string {
   return device.model ?? "Your phone";

@@ -4,11 +4,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
 use tauri_plugin_store::StoreExt;
 
@@ -19,6 +21,7 @@ use crate::screenshot::save::default_save_dir;
 use crate::settings::{AppSettings, JsonStore, SETTINGS_FILE, SETTINGS_KEY, SettingsManager};
 use crate::tray::{TrayIconKind, TrayInputs, TrayView, ids, render_icon, tray_view};
 use crate::updater::{UPDATES_FILE, UPDATES_KEY};
+use crate::window::{Delivery, Place, Screen, WindowRequests};
 
 /// Event telling the window to show a screen: `"main"`, `"settings"`, `"about"` or `"pair"`.
 pub const SHELL_ACTION_EVENT: &str = "shell-action";
@@ -92,16 +95,27 @@ pub fn apply_settings(app: &AppHandle, settings: &AppSettings) {
 /// Shows the Wireless debugging reminder: in the window, and as a
 /// notification when the window is hidden (a tray action ended Wi-Fi).
 pub fn show_wifi_reminder(app: &AppHandle) {
-    if let Err(e) = app.emit(WIFI_REMINDER_EVENT, ()) {
+    // With no window, the notification below is the reminder; nothing is
+    // kept for a window opened later.
+    let delivery = match app.try_state::<Arc<WindowRequests>>() {
+        Some(r) if app.get_webview_window(MAIN_WINDOW).is_some() => r.wifi_reminder(),
+        Some(_) => Delivery::Kept,
+        None => Delivery::Emit,
+    };
+    if delivery == Delivery::Emit
+        && let Err(e) = app.emit(WIFI_REMINDER_EVENT, ())
+    {
         log::warn!("couldn't send the Wireless debugging reminder to the window: {e}");
     }
     // Checked on the main thread: asking from a core thread would block
     // until the main thread is free, which it isn't while quitting.
     let handle = app.clone();
     let posted = app.run_on_main_thread(move || {
-        let hidden = handle
-            .get_webview_window(MAIN_WINDOW)
-            .is_none_or(|w| !w.is_visible().unwrap_or(false));
+        // No window (it's closed to the tray), or one still loading: notify.
+        let hidden = delivery == Delivery::Kept
+            || handle
+                .get_webview_window(MAIN_WINDOW)
+                .is_none_or(|w| !w.is_visible().unwrap_or(false));
         if hidden && let Some(notifier) = handle.try_state::<Arc<Notifier>>() {
             notifier.wifi_reminder(false);
         }
@@ -132,20 +146,148 @@ pub async fn hide_tray(app: &AppHandle) {
     }
 }
 
-/// Shows, restores and focuses the main window.
+/// Shows, restores and focuses the main window, creating it if it's closed
+/// (see `window.rs`: closing the window destroys it to free WebView2's memory).
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        return;
+    }
+    let Some(requests) = app
+        .try_state::<Arc<WindowRequests>>()
+        .map(|r| r.inner().clone())
+    else {
+        return;
+    };
+    if !requests.start_creating() {
+        return;
+    }
+    // Created off the main thread, as Tauri recommends on Windows (WebView2
+    // can deadlock when a webview is created inside some event handlers).
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = create_main_window(&app, &requests) {
+            log::warn!("couldn't open the window: {e}");
+        }
+        requests.finish_creating();
+    });
+}
+
+/// Builds the main window from its `tauri.conf.json` entry (which has
+/// `create: false`), at its last place this session. It's shown once its
+/// page has loaded, so it never flashes empty.
+fn create_main_window(app: &AppHandle, requests: &WindowRequests) -> tauri::Result<()> {
+    let Some(mut config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN_WINDOW)
+        .cloned()
+    else {
+        return Err(tauri::Error::WindowNotFound);
+    };
+    let screens = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let scale = m.scale_factor();
+            let area = m.work_area();
+            Screen {
+                x: f64::from(area.position.x) / scale,
+                y: f64::from(area.position.y) / scale,
+                width: f64::from(area.size.width) / scale,
+                height: f64::from(area.size.height) / scale,
+            }
+        })
+        .collect::<Vec<_>>();
+    if let Some(place) = requests.place_for(&screens) {
+        config.center = false;
+        config.x = Some(place.x);
+        config.y = Some(place.y);
+        config.width = place.width;
+        config.height = place.height;
+    }
+    config.visible = false;
+    let started = Instant::now();
+    let shown = Arc::new(AtomicBool::new(false));
+    let window = tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_page_load(move |window, payload| {
+            if payload.event() == PageLoadEvent::Finished && !shown.swap(true, Ordering::SeqCst) {
+                log::info!("main window ready in {} ms", started.elapsed().as_millis());
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        })
+        .build()?;
+    // If the page never reports that it loaded, show the window anyway.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SHOW_ANYWAY_AFTER).await;
+        if !window.is_visible().unwrap_or(true) {
+            log::warn!("the window's page didn't finish loading in time");
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
+    Ok(())
+}
+
+/// How long a new window waits for its page before it's shown anyway.
+const SHOW_ANYWAY_AFTER: Duration = Duration::from_secs(3);
+
+/// Where the window is now, to open the next one in the same place.
+pub fn window_place(window: &tauri::Window) -> Option<Place> {
+    if window.is_minimized().unwrap_or(false) || window.is_maximized().unwrap_or(false) {
+        return None;
+    }
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = window.inner_size().ok()?.to_logical::<f64>(scale);
+    Some(Place {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+/// The window was destroyed: its page no longer listens, and a QR code
+/// being shown for pairing is gone with it.
+pub fn main_window_destroyed(app: &AppHandle) {
+    if let Some(requests) = app.try_state::<Arc<WindowRequests>>() {
+        requests.window_closed(None);
+    }
+    if let Some(wifi) = app.try_state::<AppWifi>() {
+        wifi.cancel_pairing();
     }
 }
 
 /// Shows the window on the given screen (`"settings"`, `"about"`, `"pair"` or `"main"`).
 pub fn open_screen(app: &AppHandle, screen: &str) {
+    let delivery = app
+        .try_state::<Arc<WindowRequests>>()
+        .map_or(Delivery::Emit, |r| r.open(screen));
     show_main_window(app);
-    if let Err(e) = app.emit(SHELL_ACTION_EVENT, screen) {
+    if delivery == Delivery::Emit
+        && let Err(e) = app.emit(SHELL_ACTION_EVENT, screen)
+    {
         log::warn!("couldn't tell the window to open a screen: {e}");
+    }
+}
+
+/// Shows the window with an error from a tray action.
+pub fn show_error(app: &AppHandle, message: &str) {
+    let delivery = app
+        .try_state::<Arc<WindowRequests>>()
+        .map_or(Delivery::Emit, |r| r.error(message));
+    show_main_window(app);
+    if delivery == Delivery::Emit
+        && let Err(e) = app.emit(SHELL_ERROR_EVENT, message)
+    {
+        log::warn!("couldn't send a tray error to the window: {e}");
     }
 }
 
@@ -330,8 +472,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = wifi.set_mode(target).await {
-                    show_main_window(&app);
-                    let _ = app.emit(SHELL_ERROR_EVENT, e.to_string());
+                    show_error(&app, &e.to_string());
                 }
             });
         }

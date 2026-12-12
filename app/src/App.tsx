@@ -78,6 +78,7 @@ function App() {
       }
     },
     (message) => setShellError(message),
+    reminder.show,
   );
 
   const updateActions = {
