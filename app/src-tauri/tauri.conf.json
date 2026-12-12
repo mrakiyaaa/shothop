@@ -29,7 +29,17 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "Akila Lakshitha",
+    "copyright": "Copyright (c) 2026 Akila Lakshitha. MIT License.",
+    "homepage": "https://github.com/mrakiyaaa/shothop",
+    "category": "Utility",
+    "shortDescription": "Copies every new Android screenshot to the Windows clipboard",
+    "longDescription": "ShotHop copies every new screenshot from your Android phone to the Windows clipboard over USB or Wi-Fi, ready to paste.",
+    "license": "MIT",
     "externalBin": [
       "binaries/adb"
     ],
@@ -43,6 +53,25 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5NENDRThCMjE4NTY0MTcKUldRWFpJVWhpODVNcWRXNWtkOWwvaUdBMEtlTnc3a3JVT0l0eXZScE81ZTJOUWp4OFZMVkxSWFcK",
+      "endpoints": [
+        "https://github.com/mrakiyaaa/shothop/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      },
+      "requireSignedVersion": true
+    }
   }
 }

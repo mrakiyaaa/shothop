@@ -1,6 +1,7 @@
 //! The user's settings (save folder, keep copies, sound, notifications,
 //! start with Windows, image size, extra screenshot folders, the Wireless
-//! debugging reminder, whether the setup wizard was done), kept in
+//! debugging reminder, whether the setup wizard was done, automatic update
+//! checks), kept in
 //! `tauri-plugin-store` as `settings.json`.
 
 use std::path::{Path, PathBuf};
@@ -43,6 +44,9 @@ pub struct AppSettings {
     pub wifi_reminder: bool,
     /// The first-run wizard was finished or skipped.
     pub setup_done: bool,
+    /// Check GitHub for a newer ShotHop on start and once a day (FR-21).
+    /// Updates are only installed when the user agrees.
+    pub check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -57,6 +61,7 @@ impl Default for AppSettings {
             custom_folders: Vec::new(),
             wifi_reminder: true,
             setup_done: false,
+            check_updates: true,
         }
     }
 }
@@ -259,6 +264,7 @@ mod tests {
         assert_eq!(s.image_scale, 100);
         // The wizard runs on first start; reminders are on.
         assert!(s.wifi_reminder && !s.setup_done);
+        assert!(s.check_updates);
         assert_eq!(AppSettings::from_json(None), s);
     }
 
@@ -270,7 +276,7 @@ mod tests {
             json!({
                 "keepCopies": true, "saveFolder": null, "sound": true, "notifications": true,
                 "startWithWindows": false, "imageScale": 100, "customFolders": [],
-                "wifiReminder": true, "setupDone": false
+                "wifiReminder": true, "setupDone": false, "checkUpdates": true
             })
         );
     }
@@ -298,6 +304,10 @@ mod tests {
         assert!(s.wifi_reminder && !s.setup_done);
         let s = AppSettings::from_json(Some(json!({ "setupDone": true, "wifiReminder": false })));
         assert!(s.setup_done && !s.wifi_reminder);
+        // A file from before updates: automatic checks are on.
+        assert!(s.check_updates);
+        let s = AppSettings::from_json(Some(json!({ "checkUpdates": false })));
+        assert!(!s.check_updates);
     }
 
     #[test]
@@ -387,6 +397,7 @@ mod tests {
             custom_folders: vec!["/sdcard/Custom".into()],
             wifi_reminder: false,
             setup_done: true,
+            check_updates: false,
         };
         assert_eq!(first.update(changed.clone()).unwrap(), changed);
 

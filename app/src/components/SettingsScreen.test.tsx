@@ -1,13 +1,21 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { type LogExportView, SettingsScreen } from "./SettingsScreen";
-import type { SettingsView } from "@/lib/api";
+import { type LogExportView, SettingsScreen, type UpdatesView } from "./SettingsScreen";
+import type { SettingsView, UpdateStatus } from "@/lib/api";
 import { appSettings, settingsView } from "@/test/fixtures";
 
 function setup(
   view: SettingsView | null = settingsView(),
-  extra: { error?: string; saving?: boolean; logExport?: Partial<LogExportView> } = {},
+  extra: {
+    error?: string;
+    saving?: boolean;
+    logExport?: Partial<LogExportView>;
+    updates?: Partial<UpdatesView>;
+  } = {},
 ) {
+  const onCheck = vi.fn();
+  const onInstall = vi.fn();
+  const onNotes = vi.fn();
   const onSave = vi.fn();
   const onChooseFolder = vi.fn();
   const onBack = vi.fn();
@@ -26,10 +34,81 @@ function setup(
       onHelp={onHelp}
       onExportLogs={onExportLogs}
       logExport={{ busy: false, savedTo: null, error: null, ...extra.logExport }}
+      updates={{
+        status: updateStatus(),
+        error: null,
+        onCheck,
+        onInstall,
+        onNotes,
+        ...extra.updates,
+      }}
     />,
   );
-  return { onSave, onChooseFolder, onBack, onRunSetup, onHelp, onExportLogs };
+  return {
+    onSave,
+    onChooseFolder,
+    onBack,
+    onRunSetup,
+    onHelp,
+    onExportLogs,
+    onCheck,
+    onInstall,
+    onNotes,
+  };
 }
+
+function updateStatus(state: Partial<UpdateStatus> = {}): UpdateStatus {
+  return {
+    state: "idle",
+    currentVersion: "0.1.0-beta.1",
+    dismissed: false,
+    autoCheck: true,
+    ...state,
+  } as UpdateStatus;
+}
+
+describe("SettingsScreen updates", () => {
+  it("shows the version and checks on request", () => {
+    const { onCheck } = setup();
+    expect(screen.getByTestId("app-version")).toHaveTextContent("ShotHop 0.1.0-beta.1");
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    expect(onCheck).toHaveBeenCalledOnce();
+  });
+
+  it("turns automatic checks off", () => {
+    const { onSave } = setup();
+    fireEvent.click(screen.getByRole("switch", { name: /Check for updates automatically/ }));
+    expect(onSave).toHaveBeenCalledWith(appSettings({ checkUpdates: false }));
+  });
+
+  it("shows checking, up to date and errors", () => {
+    setup(settingsView(), { updates: { status: updateStatus({ state: "checking" }) } });
+    expect(screen.getByRole("button", { name: "Checking..." })).toBeDisabled();
+    cleanup();
+    setup(settingsView(), { updates: { status: updateStatus({ state: "upToDate" }) } });
+    expect(screen.getByTestId("up-to-date")).toHaveTextContent("ShotHop is up to date.");
+    cleanup();
+    setup(settingsView(), {
+      updates: { status: updateStatus({ state: "error", message: "Couldn't reach GitHub." }) },
+    });
+    expect(screen.getByTestId("update-error")).toHaveTextContent("Couldn't reach GitHub.");
+  });
+
+  it("offers an available update even after Later, and installs only on request", () => {
+    const { onInstall, onNotes } = setup(settingsView(), {
+      updates: {
+        status: updateStatus({ state: "available", update: { version: "0.2.0" }, dismissed: true }),
+      },
+    });
+    expect(screen.getByText("ShotHop 0.2.0 is available")).toBeInTheDocument();
+    expect(onInstall).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Later" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "What's new" }));
+    expect(onNotes).toHaveBeenCalledWith("0.2.0");
+    fireEvent.click(screen.getByRole("button", { name: "Install and restart" }));
+    expect(onInstall).toHaveBeenCalledOnce();
+  });
+});
 
 describe("SettingsScreen", () => {
   it("shows loading, then a load error", () => {

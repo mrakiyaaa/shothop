@@ -1,10 +1,36 @@
-import { ArrowLeft, FileArchive, FolderOpen, LifeBuoy, Plus, RotateCcw, X } from "lucide-react";
+import {
+  ArrowLeft,
+  FileArchive,
+  FolderOpen,
+  LifeBuoy,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { type AppSettings, IMAGE_SCALES, type ImageScale, type SettingsView } from "@/lib/api";
+import { UpdateDetails } from "@/components/UpdateBanner";
+import {
+  type AppSettings,
+  IMAGE_SCALES,
+  type ImageScale,
+  type SettingsView,
+  type UpdateStatus,
+} from "@/lib/api";
+
+/** The update checker, as Settings shows it. */
+export interface UpdatesView {
+  status: UpdateStatus | null;
+  /** A failed request, in plain English. */
+  error: string | null;
+  onCheck: () => void;
+  onInstall: () => void;
+  onNotes: (version: string) => void;
+}
 
 /** The state of Export logs. */
 export interface LogExportView {
@@ -24,6 +50,7 @@ interface SettingsScreenProps {
   onHelp: () => void;
   onExportLogs: () => void;
   logExport: LogExportView;
+  updates: UpdatesView;
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -83,6 +110,7 @@ export function SettingsScreen({
   onHelp,
   onExportLogs,
   logExport,
+  updates,
 }: SettingsScreenProps) {
   const [folder, setFolder] = useState("");
   const folderId = useId();
@@ -261,6 +289,20 @@ export function SettingsScreen({
         </form>
       </Section>
 
+      <Section title="Updates">
+        <p className="text-sm" data-testid="app-version">
+          {updates.status ? `ShotHop ${updates.status.currentVersion}` : "ShotHop"}
+        </p>
+        <Toggle
+          label="Check for updates automatically"
+          hint="When ShotHop starts and once a day, from GitHub. Nothing is installed until you agree."
+          checked={s.checkUpdates}
+          disabled={saving}
+          onChange={(checkUpdates) => change({ checkUpdates })}
+        />
+        <UpdateSection updates={updates} />
+      </Section>
+
       <Section title="Setup and help">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={onRunSetup}>
@@ -295,6 +337,50 @@ export function SettingsScreen({
       {error && (
         <p role="alert" className="text-sm text-destructive" data-testid="settings-error">
           {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Settings' view of the update checker: check now, or the offer and progress. */
+function UpdateSection({ updates }: { updates: UpdatesView }) {
+  const status = updates.status;
+  const offer =
+    status &&
+    (status.state === "available" ||
+      status.state === "downloading" ||
+      status.state === "installing");
+  return (
+    <div className="space-y-2" data-testid="update-section">
+      {offer ? (
+        <UpdateDetails status={status} onInstall={updates.onInstall} onNotes={updates.onNotes} />
+      ) : (
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!status || status.state === "checking"}
+            onClick={updates.onCheck}
+          >
+            <RefreshCw aria-hidden data-icon="inline-start" />
+            {status?.state === "checking" ? "Checking..." : "Check for updates"}
+          </Button>
+          {status?.state === "upToDate" && (
+            <p role="status" className="text-sm" data-testid="up-to-date">
+              ShotHop is up to date.
+            </p>
+          )}
+          {status?.state === "error" && (
+            <p role="alert" className="text-sm text-destructive" data-testid="update-error">
+              {status.message}
+            </p>
+          )}
+        </>
+      )}
+      {updates.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {updates.error}
         </p>
       )}
     </div>

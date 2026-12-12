@@ -39,3 +39,6 @@ desktop.ini
 
 # Claude Code personal settings (shared settings in .claude/ stay committed)
 .claude/settings.local.json
+
+# Release packages (scripts/package-release.ps1)
+/release/

@@ -12,7 +12,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
 use tauri_plugin_store::StoreExt;
 
-use crate::commands::{AppPipeline, AppWifi};
+use crate::commands::{AppPipeline, AppUpdates, AppWifi};
 use crate::notify::Notifier;
 use crate::reminder::{WIFI_REMINDER_EVENT, WifiReminder};
 use crate::screenshot::save::default_save_dir;
@@ -74,6 +74,9 @@ pub fn apply_settings(app: &AppHandle, settings: &AppSettings) {
     if let Some(reminder) = app.try_state::<Arc<WifiReminder>>() {
         reminder.set_enabled(settings.wifi_reminder);
     }
+    if let Some(updates) = app.try_state::<AppUpdates>() {
+        updates.set_auto_check(settings.check_updates);
+    }
 }
 
 /// Shows the Wireless debugging reminder: in the window, and as a
@@ -95,6 +98,27 @@ pub fn show_wifi_reminder(app: &AppHandle) {
     });
     if posted.is_err() {
         log::warn!("couldn't show the Wireless debugging reminder");
+    }
+}
+
+/// Removes the tray icon before an update's installer ends the process
+/// (which skips the normal clean-up and would leave a dead icon in the
+/// tray). Waits up to 2 s for the main thread to do it.
+pub async fn hide_tray(app: &AppHandle) {
+    let Some(tray) = app.try_state::<AppTray>() else {
+        return;
+    };
+    tray.close();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    let posted = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.try_state::<AppTray>() {
+            let _ = tray.tray.set_visible(false);
+        }
+        let _ = tx.send(());
+    });
+    if posted.is_ok() {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), rx).await;
     }
 }
 

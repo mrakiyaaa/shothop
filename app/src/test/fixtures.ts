@@ -92,6 +92,7 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     customFolders: [],
     wifiReminder: true,
     setupDone: true,
+    checkUpdates: true,
     ...overrides,
   };
 }

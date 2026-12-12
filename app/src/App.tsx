@@ -10,6 +10,7 @@ import { ScreenshotPanel } from "@/components/ScreenshotPanel";
 import { SettingsScreen } from "@/components/SettingsScreen";
 import { SetupWizard } from "@/components/SetupWizard";
 import { StatusCard } from "@/components/StatusCard";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { WifiPanel } from "@/components/WifiPanel";
 import { WifiReminder } from "@/components/WifiReminder";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { useLogExport } from "@/hooks/useLogExport";
 import { usePipelineStatus } from "@/hooks/usePipelineStatus";
 import { useSettings } from "@/hooks/useSettings";
 import { useShellEvents } from "@/hooks/useShellEvents";
+import { useUpdates } from "@/hooks/useUpdates";
 import { useWifiReminder } from "@/hooks/useWifiReminder";
 import { useWifiStatus } from "@/hooks/useWifiStatus";
 import {
@@ -50,6 +52,7 @@ function App() {
   const settings = useSettings();
   const reminder = useWifiReminder();
   const logExport = useLogExport();
+  const updates = useUpdates();
   const [screen, setScreen] = useState<Screen>("main");
   /** Where Help and the wizard go back to. */
   const [helpReturn, setHelpReturn] = useState<Screen>("main");
@@ -190,6 +193,13 @@ function App() {
             onHelp={() => openHelp()}
             onExportLogs={() => void logExport.run()}
             logExport={logExport}
+            updates={{
+              status: updates.status,
+              error: updates.error,
+              onCheck: () => void updates.check(),
+              onInstall: () => void updates.install(),
+              onNotes: (version) => void updates.openNotes(version),
+            }}
           />
         )}
         {pairDialog}
@@ -227,6 +237,18 @@ function App() {
           </Button>
         </div>
       </header>
+
+      <UpdateBanner
+        status={updates.status}
+        onInstall={() => void updates.install()}
+        onLater={() => void updates.dismiss()}
+        onNotes={(version) => void updates.openNotes(version)}
+      />
+      {updates.error && (
+        <p role="alert" className="text-sm text-destructive" data-testid="update-command-error">
+          {updates.error}
+        </p>
+      )}
 
       {reminder.visible && (
         <WifiReminder onDismiss={reminder.dismiss} onNever={neverRemind} busy={settings.saving} />

@@ -11,6 +11,7 @@ pub mod settings;
 mod shell;
 pub mod support;
 pub mod tray;
+pub mod updater;
 pub mod wifi;
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use screenshot::{
 };
 use settings::SettingsManager;
 use shell::{AppTray, MAIN_WINDOW, MINIMIZED_FLAG, TauriJsonStore};
+use updater::{CLOCK_TICK, FIRST_CHECK_DELAY, TauriUpdates, UPDATE_STATUS_EVENT, UpdateManager};
 use wifi::app::TauriStore;
 use wifi::{Timing, WIFI_STATUS_EVENT, WifiManager};
 
@@ -57,6 +59,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Driven from Rust only (src/updater.rs); the window has no updater permission.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![MINIMIZED_FLAG]),
@@ -130,8 +134,21 @@ pub fn run() {
                     }
                 },
             ));
+            let emitter = handle.clone();
+            let updates: commands::AppUpdates = Arc::new(UpdateManager::new(
+                TauriUpdates::new(handle.clone()),
+                handle.package_info().version.to_string(),
+                current.check_updates,
+                move |status| {
+                    if let Err(e) = emitter.emit(UPDATE_STATUS_EVENT, status) {
+                        eprintln!("ShotHop could not send the update status to the window: {e}");
+                    }
+                },
+            ));
+            app.manage(updates.clone());
             app.manage(settings);
             app.manage(notifier);
+            let version_check = adb.clone();
             app.manage(adb);
             app.manage(devices.clone());
             app.manage(pipeline.clone());
@@ -145,6 +162,20 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(WIFI_START_DELAY).await;
                 wifi.run(WIFI_CHECK_INTERVAL).await
+            });
+            tauri::async_runtime::spawn(
+                async move { updates.run(FIRST_CHECK_DELAY, CLOCK_TICK).await },
+            );
+            // Shows in the log that the bundled adb runs from where ShotHop is installed.
+            tauri::async_runtime::spawn(async move {
+                match version_check.version().await {
+                    Ok(v) => log::info!(
+                        "bundled adb {} (Platform-Tools {}) works",
+                        v.adb,
+                        v.platform_tools.as_deref().unwrap_or("unknown")
+                    ),
+                    Err(_) => log::warn!("the bundled adb didn't run"),
+                }
             });
             let watched = devices.clone();
             tauri::async_runtime::spawn(async move { devices.run(POLL_INTERVAL).await });
@@ -183,6 +214,11 @@ pub fn run() {
             commands::update_settings,
             commands::choose_save_folder,
             commands::export_logs,
+            commands::get_update_status,
+            commands::check_for_updates,
+            commands::install_update,
+            commands::dismiss_update,
+            commands::open_release_notes,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -194,7 +230,7 @@ pub fn run() {
     };
     app.run(|handle, event| {
         if let RunEvent::Exit = event
-            && let Some(adb) = handle.try_state::<Adb>()
+            && handle.try_state::<Adb>().is_some()
         {
             if let Some(tray) = handle.try_state::<AppTray>() {
                 tray.close();
@@ -209,54 +245,61 @@ pub fn run() {
             {
                 notifier.wifi_reminder(true);
             }
-            // Stop the adb server we started, so no adb.exe outlives the app
-            // (a running adb.exe would also block updates and uninstalls).
-            let adb = adb.inner().clone().with_timeout(SHUTDOWN_TIMEOUT);
-            let devices = handle
-                .try_state::<commands::AppDevices>()
-                .map(|d| d.inner().clone());
-            let pipeline = handle
-                .try_state::<commands::AppPipeline>()
-                .map(|p| p.inner().clone());
-            let wifi = handle
-                .try_state::<commands::AppWifi>()
-                .map(|w| w.inner().clone());
-            let result = tauri::async_runtime::block_on(async move {
-                // Let a copy in progress finish, and start no new adb calls.
-                if let Some(pipeline) = pipeline
-                    && tokio::time::timeout(SHUTDOWN_TIMEOUT, pipeline.stop())
-                        .await
-                        .is_err()
-                {
-                    eprintln!("ShotHop stopped waiting for a screenshot copy before quitting");
-                }
-                // This session's recent screenshots aren't kept.
-                if let Some(pipeline) = handle.try_state::<commands::AppPipeline>() {
-                    pipeline.clear_history();
-                }
-                // End the Wi-Fi sessions (FR-23) and stop reconnecting.
-                if let Some(wifi) = wifi
-                    && tokio::time::timeout(SHUTDOWN_TIMEOUT, wifi.shutdown())
-                        .await
-                        .is_err()
-                {
-                    eprintln!("ShotHop stopped waiting for Wi-Fi to disconnect before quitting");
-                }
-                // Stop polling first: an `adb devices` after kill-server would restart the server.
-                if let Some(devices) = devices
-                    && tokio::time::timeout(SHUTDOWN_TIMEOUT, devices.stop())
-                        .await
-                        .is_err()
-                {
-                    eprintln!("ShotHop stopped waiting for a slow adb call before quitting");
-                }
-                adb.kill_server().await
-            });
-            if let Err(e) = result {
-                eprintln!("ShotHop could not stop the adb server: {e}");
-            }
+            tauri::async_runtime::block_on(stop_core(handle.clone()));
         }
     });
+}
+
+/// Stops the core's work: lets a copy in progress finish, empties this
+/// session's recent screenshots, ends Wi-Fi sessions (FR-23), stops polling
+/// and stops the adb server we started, so no adb.exe outlives the app (a
+/// running adb.exe would also block updates and uninstalls). Used when
+/// quitting and before an update's installer starts.
+pub(crate) async fn stop_core(handle: tauri::AppHandle) {
+    let Some(adb) = handle.try_state::<Adb>() else {
+        return;
+    };
+    let adb = adb.inner().clone().with_timeout(SHUTDOWN_TIMEOUT);
+    let devices = handle
+        .try_state::<commands::AppDevices>()
+        .map(|d| d.inner().clone());
+    let pipeline = handle
+        .try_state::<commands::AppPipeline>()
+        .map(|p| p.inner().clone());
+    let wifi = handle
+        .try_state::<commands::AppWifi>()
+        .map(|w| w.inner().clone());
+    // Let a copy in progress finish, and start no new adb calls.
+    if let Some(pipeline) = pipeline {
+        if tokio::time::timeout(SHUTDOWN_TIMEOUT, pipeline.stop())
+            .await
+            .is_err()
+        {
+            eprintln!("ShotHop stopped waiting for a screenshot copy before quitting");
+        }
+        // This session's recent screenshots aren't kept.
+        pipeline.clear_history();
+    }
+    // End the Wi-Fi sessions (FR-23) and stop reconnecting.
+    if let Some(wifi) = wifi
+        && tokio::time::timeout(SHUTDOWN_TIMEOUT, wifi.shutdown())
+            .await
+            .is_err()
+    {
+        eprintln!("ShotHop stopped waiting for Wi-Fi to disconnect before quitting");
+    }
+    // Stop polling first: an `adb devices` after kill-server would restart the server.
+    if let Some(devices) = devices
+        && tokio::time::timeout(SHUTDOWN_TIMEOUT, devices.stop())
+            .await
+            .is_err()
+    {
+        eprintln!("ShotHop stopped waiting for a slow adb call before quitting");
+    }
+    match adb.kill_server().await {
+        Ok(()) => log::info!("stopped the adb server"),
+        Err(e) => eprintln!("ShotHop could not stop the adb server: {e}"),
+    }
 }
 
 /// Forwards a pipeline event to the window, the tray and the notifier.
