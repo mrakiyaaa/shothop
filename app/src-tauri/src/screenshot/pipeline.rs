@@ -1,0 +1,1188 @@
+//! The pipeline: watch the active phone, and copy each new screenshot to the
+//! clipboard (and a local folder), oldest first.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use super::clipboard::ClipboardSink;
+use super::decode::decode_file;
+use super::listing::normalize_folder;
+use super::save::{sanitize_file_name, save_copy};
+use super::{
+    DEFAULT_FOLDERS, FileInfo, ScreenshotSource, SourceError, file_name, is_image_path, parent,
+};
+use crate::adb::{Device, DeviceState};
+
+/// How often the phone's folders are checked.
+pub const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Tauri event sent for every screenshot put on the clipboard.
+pub const COPIED_EVENT: &str = "screenshot-copied";
+/// Tauri event sent when something goes wrong.
+pub const ERROR_EVENT: &str = "pipeline-error";
+/// Tauri event sent when the [`PipelineStatus`] changes.
+pub const STATUS_EVENT: &str = "pipeline-status";
+
+/// Failed tries before ShotHop gives up on one screenshot.
+pub const MAX_ATTEMPTS: u32 = 3;
+
+/// Settings the pipeline reads on every tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineConfig {
+    /// Folders the user added, watched as well as [`DEFAULT_FOLDERS`].
+    pub custom_folders: Vec<String>,
+    /// Where local copies go; `None` turns saving off.
+    pub save_dir: Option<PathBuf>,
+    /// Time between the two size checks that decide a file is fully written.
+    pub stable_interval: Duration,
+    /// Size checks before a still-growing file is left for the next tick.
+    pub stable_rounds: u32,
+    /// Where temporary folders go; `None` means the system temp folder.
+    pub temp_root: Option<PathBuf>,
+}
+
+impl PipelineConfig {
+    /// Defaults: the built-in folders, 300 ms between size checks.
+    pub fn new(save_dir: Option<PathBuf>) -> Self {
+        Self {
+            custom_folders: Vec::new(),
+            save_dir,
+            stable_interval: Duration::from_millis(300),
+            stable_rounds: 10,
+            temp_root: None,
+        }
+    }
+
+    /// Every folder to watch: the built-in ones, then the user's, without duplicates.
+    pub fn folders(&self) -> Vec<String> {
+        let mut folders: Vec<String> = Vec::new();
+        for folder in DEFAULT_FOLDERS
+            .iter()
+            .copied()
+            .chain(self.custom_folders.iter().map(String::as_str))
+        {
+            if let Ok(folder) = normalize_folder(folder)
+                && !folders.contains(&folder)
+            {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
+}
+
+/// Payload of the `screenshot-copied` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotCopied {
+    /// File name on the phone, for example `Screenshot_20261212-101010.png`.
+    pub file: String,
+    /// The saved copy on this PC, if saving is on and worked.
+    pub local_path: Option<String>,
+    /// When it reached the clipboard, in milliseconds since the Unix epoch.
+    pub time: u64,
+    /// The phone's name, for example `SM S918B`.
+    pub device: String,
+    /// The phone's adb serial.
+    pub serial: String,
+    pub width: u32,
+    pub height: u32,
+    /// Time from spotting the file to the clipboard being ready.
+    pub latency_ms: u64,
+}
+
+/// Payload of the `pipeline-error` event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineErrorEvent {
+    /// What went wrong, in plain English.
+    pub message: String,
+    /// The screenshot it concerns, if any.
+    pub file: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    pub time: u64,
+}
+
+/// Payload of the `pipeline-status` event and the `get_pipeline_status` command.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineStatus {
+    pub paused: bool,
+    pub last_copied: Option<ScreenshotCopied>,
+    /// The current problem, cleared once things work again.
+    pub last_error: Option<String>,
+}
+
+/// Everything the pipeline reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PipelineEvent {
+    /// The first look at a phone's folders is done; only newer files will be copied.
+    Watching {
+        serial: String,
+        existing: usize,
+    },
+    Copied(ScreenshotCopied),
+    Error(PipelineErrorEvent),
+    Status(PipelineStatus),
+}
+
+/// What the pipeline knows about one phone. Kept while the phone is away, so
+/// screenshots taken while it was disconnected are copied when it's back.
+#[derive(Debug, Default)]
+struct Baseline {
+    /// Folders whose existing files have been recorded.
+    folders: HashSet<String>,
+    /// Files already copied, skipped, or there before watching began.
+    seen: HashSet<String>,
+    /// Failed tries per file.
+    attempts: HashMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ErrorKind {
+    /// Checking the folders failed; cleared by the next successful check.
+    Listing,
+    /// Copying one screenshot failed; cleared by the next copied screenshot.
+    File,
+}
+
+struct State {
+    baselines: HashMap<String, Baseline>,
+    status: PipelineStatus,
+    error_kind: Option<ErrorKind>,
+}
+
+/// Why copying one screenshot failed.
+struct CopyError {
+    message: String,
+    /// The phone side failed, so it has probably gone away: stop this tick.
+    phone: bool,
+}
+
+type Listener = Box<dyn Fn(&PipelineEvent) + Send + Sync>;
+
+/// Watches a phone and copies its new screenshots to the clipboard.
+pub struct Pipeline<S, C> {
+    source: S,
+    clipboard: Arc<C>,
+    config: Mutex<PipelineConfig>,
+    state: Mutex<State>,
+    paused: AtomicBool,
+    stopped: AtomicBool,
+    /// Serialises ticks.
+    tick_lock: tokio::sync::Mutex<()>,
+    listener: Listener,
+}
+
+impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
+    pub fn new(
+        source: S,
+        clipboard: C,
+        config: PipelineConfig,
+        listener: impl Fn(&PipelineEvent) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            source,
+            clipboard: Arc::new(clipboard),
+            config: Mutex::new(config),
+            state: Mutex::new(State {
+                baselines: HashMap::new(),
+                status: PipelineStatus::default(),
+                error_kind: None,
+            }),
+            paused: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            tick_lock: tokio::sync::Mutex::new(()),
+            listener: Box::new(listener),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // Every update leaves the state consistent, so a poisoned lock is still usable.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The current settings.
+    pub fn config(&self) -> PipelineConfig {
+        self.config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Replaces the settings; used from the next tick.
+    pub fn set_config(&self, config: PipelineConfig) {
+        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = config;
+    }
+
+    /// Sets the user's extra folders after checking each is a full phone path.
+    pub fn set_custom_folders(&self, folders: Vec<String>) -> Result<(), String> {
+        let folders = folders
+            .iter()
+            .map(|f| normalize_folder(f))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut config = self.config();
+        config.custom_folders = folders;
+        self.set_config(config);
+        Ok(())
+    }
+
+    pub fn status(&self) -> PipelineStatus {
+        self.state().status.clone()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    /// Pauses or resumes. While paused, new screenshots are recorded as seen
+    /// and never copied.
+    pub fn set_paused(&self, paused: bool) -> PipelineStatus {
+        self.paused.store(paused, Ordering::SeqCst);
+        log::info!(
+            "screenshot copying {}",
+            if paused { "paused" } else { "resumed" }
+        );
+        self.update_status(|s| s.paused = paused)
+    }
+
+    fn emit(&self, event: PipelineEvent) {
+        (self.listener)(&event);
+    }
+
+    /// Applies `change` to the status and sends it if it changed.
+    fn update_status(&self, change: impl FnOnce(&mut PipelineStatus)) -> PipelineStatus {
+        let mut state = self.state();
+        let before = state.status.clone();
+        change(&mut state.status);
+        let after = state.status.clone();
+        drop(state);
+        if after != before {
+            self.emit(PipelineEvent::Status(after.clone()));
+        }
+        after
+    }
+
+    /// Records a problem and tells the UI. A listing error that's already
+    /// showing isn't sent again every tick.
+    fn report(&self, kind: ErrorKind, file: Option<&str>, message: String) {
+        let mut state = self.state();
+        if kind == ErrorKind::Listing && state.status.last_error.as_deref() == Some(&message) {
+            return;
+        }
+        state.error_kind = Some(kind);
+        drop(state);
+        log::warn!("{message}");
+        self.update_status(|s| s.last_error = Some(message.clone()));
+        self.emit(PipelineEvent::Error(PipelineErrorEvent {
+            message,
+            file: file.map(str::to_owned),
+            time: now_ms(),
+        }));
+    }
+
+    /// Clears the current problem if it's of `kind`.
+    fn clear_error(&self, kind: ErrorKind) {
+        let mut state = self.state();
+        if state.error_kind != Some(kind) {
+            return;
+        }
+        state.error_kind = None;
+        drop(state);
+        self.update_status(|s| s.last_error = None);
+    }
+
+    fn mark_seen(&self, serial: &str, path: &str) {
+        let mut state = self.state();
+        let base = state.baselines.entry(serial.to_owned()).or_default();
+        base.attempts.remove(path);
+        base.seen.insert(path.to_owned());
+    }
+
+    /// Counts a failed try and returns the total so far.
+    fn add_attempt(&self, serial: &str, path: &str) -> u32 {
+        let mut state = self.state();
+        let base = state.baselines.entry(serial.to_owned()).or_default();
+        let count = base.attempts.entry(path.to_owned()).or_insert(0);
+        *count += 1;
+        *count
+    }
+
+    /// One look at the phone: copies the screenshots that appeared since the
+    /// last look, oldest first, and returns them. Does nothing unless
+    /// `device` is ready to use.
+    pub async fn tick(&self, device: Option<&Device>) -> Vec<ScreenshotCopied> {
+        let _tick = self.tick_lock.lock().await;
+        if self.stopped.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let Some(device) = device.filter(|d| d.state == DeviceState::Device) else {
+            // The status card explains a missing phone; an old listing error would only confuse.
+            self.clear_error(ErrorKind::Listing);
+            return Vec::new();
+        };
+        let serial = device.serial.as_str();
+        let folders = self.config().folders();
+
+        let paths = match self.source.list(serial, &folders).await {
+            Ok(paths) => paths,
+            Err(e) => {
+                self.report(
+                    ErrorKind::Listing,
+                    None,
+                    format!("Couldn't check the phone for new screenshots: {e}"),
+                );
+                return Vec::new();
+            }
+        };
+        let detected_at = Instant::now();
+        self.clear_error(ErrorKind::Listing);
+
+        let (watching, new) = self.take_new(serial, &folders, paths);
+        if let Some(existing) = watching {
+            log::info!("watching a phone's screenshot folders ({existing} files already there)");
+            self.emit(PipelineEvent::Watching {
+                serial: serial.to_owned(),
+                existing,
+            });
+        }
+        if new.is_empty() {
+            return Vec::new();
+        }
+
+        let ready = match self.wait_until_stable(serial, new).await {
+            Ok(ready) => ready,
+            Err(e) => {
+                self.report(
+                    ErrorKind::Listing,
+                    None,
+                    format!("Couldn't check a new screenshot on the phone: {e}"),
+                );
+                return Vec::new();
+            }
+        };
+
+        let mut copied = Vec::new();
+        for info in ready {
+            if self.stopped.load(Ordering::SeqCst) {
+                break;
+            }
+            if self.is_paused() {
+                self.mark_seen(serial, &info.path);
+                continue;
+            }
+            match self.copy_one(device, &info, detected_at).await {
+                Ok((done, save_error)) => {
+                    self.mark_seen(serial, &info.path);
+                    let clear_file_error = {
+                        let mut state = self.state();
+                        let clear = state.error_kind == Some(ErrorKind::File);
+                        if clear {
+                            state.error_kind = None;
+                        }
+                        clear
+                    };
+                    self.update_status(|s| {
+                        s.last_copied = Some(done.clone());
+                        if clear_file_error {
+                            s.last_error = None;
+                        }
+                    });
+                    self.emit(PipelineEvent::Copied(done.clone()));
+                    if let Some(message) = save_error {
+                        self.report(ErrorKind::File, Some(&done.file), message);
+                    }
+                    copied.push(done);
+                }
+                Err(e) => {
+                    let name = file_name(&info.path);
+                    let attempts = self.add_attempt(serial, &info.path);
+                    let message = if attempts >= MAX_ATTEMPTS {
+                        self.mark_seen(serial, &info.path);
+                        format!("{} ShotHop gave up on {name}.", e.message)
+                    } else {
+                        e.message
+                    };
+                    self.report(ErrorKind::File, Some(name), message);
+                    if e.phone {
+                        // The phone has probably gone; the next tick tries again.
+                        break;
+                    }
+                }
+            }
+        }
+        copied
+    }
+
+    /// Records the files of folders seen for the first time as existing,
+    /// and returns the image files not seen before (plus, on a phone's first
+    /// look, how many files were already there). While paused, new files
+    /// are recorded as seen instead.
+    fn take_new(
+        &self,
+        serial: &str,
+        folders: &[String],
+        paths: Vec<String>,
+    ) -> (Option<usize>, Vec<String>) {
+        let paused = self.is_paused();
+        let mut state = self.state();
+        let base = state.baselines.entry(serial.to_owned()).or_default();
+        let first_look = base.folders.is_empty();
+        let fresh: HashSet<&str> = folders
+            .iter()
+            .map(String::as_str)
+            .filter(|f| !base.folders.contains(*f))
+            .collect();
+
+        let mut existing = 0;
+        let mut new = Vec::new();
+        for path in paths {
+            if !is_image_path(&path) {
+                continue;
+            }
+            if fresh.contains(parent(&path)) {
+                existing += 1;
+                base.seen.insert(path);
+            } else if !base.seen.contains(&path) && !new.contains(&path) {
+                new.push(path);
+            }
+        }
+        base.folders.extend(fresh.into_iter().map(str::to_owned));
+        if paused {
+            base.seen.extend(new.drain(..));
+        }
+        (first_look.then_some(existing), new)
+    }
+
+    /// Waits until each file's size is the same in two checks
+    /// `stable_interval` apart. Returns the finished files, oldest first.
+    /// Files that disappear are dropped; files still growing after
+    /// `stable_rounds` checks are left for the next tick.
+    async fn wait_until_stable(
+        &self,
+        serial: &str,
+        paths: Vec<String>,
+    ) -> Result<Vec<FileInfo>, SourceError> {
+        let config = self.config();
+        let mut last: HashMap<String, u64> = self
+            .source
+            .stat(serial, &paths)
+            .await?
+            .into_iter()
+            .map(|info| (info.path, info.size))
+            .collect();
+        let mut pending: Vec<String> = paths.into_iter().filter(|p| last.contains_key(p)).collect();
+        let mut ready = Vec::new();
+        for _ in 0..config.stable_rounds {
+            if pending.is_empty() {
+                break;
+            }
+            tokio::time::sleep(config.stable_interval).await;
+            let now = self.source.stat(serial, &pending).await?;
+            let mut still_growing = Vec::new();
+            for info in now {
+                if info.size > 0 && last.get(&info.path) == Some(&info.size) {
+                    ready.push(info);
+                } else {
+                    last.insert(info.path.clone(), info.size);
+                    still_growing.push(info.path);
+                }
+            }
+            pending = still_growing;
+        }
+        ready.sort_by(|a, b| a.mtime.cmp(&b.mtime).then_with(|| a.path.cmp(&b.path)));
+        Ok(ready)
+    }
+
+    /// Pulls one screenshot to a temporary folder, puts it on the clipboard
+    /// and saves a copy. The temporary folder is always removed.
+    async fn copy_one(
+        &self,
+        device: &Device,
+        info: &FileInfo,
+        detected_at: Instant,
+    ) -> Result<(ScreenshotCopied, Option<String>), CopyError> {
+        let name = file_name(&info.path).to_owned();
+        let local_error = |message: String| CopyError {
+            message,
+            phone: false,
+        };
+        let temp_root = self.config().temp_root.unwrap_or_else(std::env::temp_dir);
+        let tmp = tempfile::Builder::new()
+            .prefix("shothop-")
+            .tempdir_in(temp_root)
+            .map_err(|e| local_error(format!("Couldn't make a temporary folder: {e}")))?;
+        let local = tmp.path().join(sanitize_file_name(&name));
+        self.source
+            .pull(&device.serial, &info.path, &local)
+            .await
+            .map_err(|e| CopyError {
+                message: format!("Couldn't copy {name} from the phone: {e}"),
+                phone: true,
+            })?;
+
+        let clipboard = self.clipboard.clone();
+        let save_dir = self.config().save_dir;
+        let save_name = name.clone();
+        let (width, height, ready_at, saved) = tokio::task::spawn_blocking(move || {
+            let image = decode_file(&local)?;
+            let (width, height) = image.dimensions();
+            clipboard.set_image(&image)?;
+            let ready_at = Instant::now();
+            drop(image);
+            let saved = save_dir.map(|dir| save_copy(&local, &dir, &save_name));
+            Ok::<_, String>((width, height, ready_at, saved))
+        })
+        .await
+        .map_err(|e| local_error(format!("Copying {name} stopped unexpectedly: {e}")))?
+        .map_err(|e| local_error(format!("Couldn't copy {name}: {e}")))?;
+        drop(tmp);
+
+        let latency_ms =
+            u64::try_from(ready_at.duration_since(detected_at).as_millis()).unwrap_or(u64::MAX);
+        log::info!(
+            "screenshot ({width}x{height}) on the clipboard {latency_ms} ms after it was spotted"
+        );
+
+        let (local_path, save_error) = match saved {
+            Some(Ok(path)) => (Some(path.to_string_lossy().into_owned()), None),
+            Some(Err(e)) => (
+                None,
+                Some(format!(
+                    "{name} is on the clipboard, but saving a copy failed: {e}"
+                )),
+            ),
+            None => (None, None),
+        };
+        let copied = ScreenshotCopied {
+            file: name,
+            local_path,
+            time: now_ms(),
+            device: device.display_name().to_owned(),
+            serial: device.serial.clone(),
+            width,
+            height,
+            latency_ms,
+        };
+        Ok((copied, save_error))
+    }
+
+    /// Ticks every `interval` with the phone `active` returns, until [`Pipeline::stop`].
+    pub async fn run(&self, interval: Duration, active: impl Fn() -> Option<Device>) {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            let device = active();
+            self.tick(device.as_ref()).await;
+        }
+    }
+
+    /// Stops for good and waits for a tick in progress to finish, so no adb
+    /// call starts after this returns.
+    pub async fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let _tick = self.tick_lock.lock().await;
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adb::Transport;
+    use crate::screenshot::sim::{MemoryClipboard, SimulatedSource, tag_pixel, tagged_png};
+
+    const SHOTS: &str = "/sdcard/Pictures/Screenshots";
+    const DCIM: &str = "/sdcard/DCIM/Screenshots";
+
+    fn phone(serial: &str) -> Device {
+        Device {
+            serial: serial.into(),
+            state: DeviceState::Device,
+            transport: Transport::Usb,
+            model: Some("SM S918B".into()),
+            product: None,
+        }
+    }
+
+    type Events = Arc<Mutex<Vec<PipelineEvent>>>;
+
+    struct Harness {
+        pipeline: Pipeline<SimulatedSource, MemoryClipboard>,
+        source: SimulatedSource,
+        clipboard: MemoryClipboard,
+        events: Events,
+        save_dir: PathBuf,
+        temp_root: PathBuf,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let save_dir = dir.path().join("Pictures").join("ShotHop");
+            let temp_root = dir.path().join("temp");
+            std::fs::create_dir_all(&temp_root).unwrap();
+            let config = PipelineConfig {
+                stable_interval: Duration::from_millis(1),
+                temp_root: Some(temp_root.clone()),
+                ..PipelineConfig::new(Some(save_dir.clone()))
+            };
+            let source = SimulatedSource::new();
+            let clipboard = MemoryClipboard::new();
+            let events: Events = Arc::default();
+            let sink = events.clone();
+            let pipeline = Pipeline::new(source.clone(), clipboard.clone(), config, move |e| {
+                sink.lock().unwrap().push(e.clone());
+            });
+            Self {
+                pipeline,
+                source,
+                clipboard,
+                events,
+                save_dir,
+                temp_root,
+                _dir: dir,
+            }
+        }
+
+        fn add(&self, path: &str, tag: u32) {
+            self.source.add(path, tagged_png(4, 3, tag));
+        }
+
+        async fn tick(&self, serial: &str) -> Vec<String> {
+            let copied = self.pipeline.tick(Some(&phone(serial))).await;
+            copied.into_iter().map(|c| c.file).collect()
+        }
+
+        fn clipboard_tags(&self) -> Vec<[u8; 4]> {
+            self.clipboard
+                .images()
+                .iter()
+                .map(|i| i.first_pixel)
+                .collect()
+        }
+
+        fn errors(&self) -> Vec<String> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    PipelineEvent::Error(e) => Some(e.message.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn temp_is_empty(&self) -> bool {
+            std::fs::read_dir(&self.temp_root).unwrap().next().is_none()
+        }
+    }
+
+    fn path(folder: &str, name: &str) -> String {
+        format!("{folder}/{name}")
+    }
+
+    #[tokio::test]
+    async fn first_look_records_existing_files_and_copies_nothing() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "old1.png"), 1);
+        h.add(&path(DCIM, "old2.jpg"), 2);
+
+        assert!(h.tick("A").await.is_empty());
+        assert!(h.clipboard.images().is_empty());
+        assert_eq!(
+            h.events.lock().unwrap()[0],
+            PipelineEvent::Watching {
+                serial: "A".into(),
+                existing: 2
+            }
+        );
+        // A second look still copies nothing and doesn't announce again.
+        assert!(h.tick("A").await.is_empty());
+        let watching = h
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, PipelineEvent::Watching { .. }))
+            .count();
+        assert_eq!(watching, 1);
+    }
+
+    #[tokio::test]
+    async fn new_screenshot_reaches_the_clipboard_and_the_save_folder() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "Screenshot_1.png"), 7);
+
+        let copied = h.pipeline.tick(Some(&phone("A"))).await;
+        assert_eq!(copied.len(), 1);
+        let c = &copied[0];
+        assert_eq!(c.file, "Screenshot_1.png");
+        assert_eq!((c.width, c.height), (4, 3));
+        assert_eq!(c.device, "SM S918B");
+        assert_eq!(c.serial, "A");
+        assert_eq!(h.clipboard_tags(), [tag_pixel(7)]);
+
+        let saved = PathBuf::from(c.local_path.clone().unwrap());
+        assert_eq!(saved, h.save_dir.join("Screenshot_1.png"));
+        assert_eq!(std::fs::read(&saved).unwrap(), tagged_png(4, 3, 7));
+        assert!(h.temp_is_empty(), "temporary files were left behind");
+
+        let status = h.pipeline.status();
+        assert_eq!(status.last_copied.as_ref(), Some(c));
+        assert!(
+            h.events
+                .lock()
+                .unwrap()
+                .contains(&PipelineEvent::Copied(c.clone()))
+        );
+
+        // It's copied once only.
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.clipboard.images().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn burst_is_copied_oldest_first_so_the_newest_ends_on_the_clipboard() {
+        let h = Harness::new();
+        h.tick("A").await;
+        // Names sort the other way round from their times.
+        h.source
+            .add_with_mtime(&path(SHOTS, "a.png"), tagged_png(2, 2, 3), 300);
+        h.source
+            .add_with_mtime(&path(SHOTS, "b.png"), tagged_png(2, 2, 1), 100);
+        h.source
+            .add_with_mtime(&path(DCIM, "c.png"), tagged_png(2, 2, 2), 200);
+
+        assert_eq!(h.tick("A").await, ["b.png", "c.png", "a.png"]);
+        assert_eq!(
+            h.clipboard_tags(),
+            [tag_pixel(1), tag_pixel(2), tag_pixel(3)]
+        );
+        assert_eq!(h.pipeline.status().last_copied.unwrap().file, "a.png");
+    }
+
+    #[tokio::test]
+    async fn equal_times_fall_back_to_the_path() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source
+            .add_with_mtime(&path(SHOTS, "s2.png"), tagged_png(2, 2, 2), 5);
+        h.source
+            .add_with_mtime(&path(SHOTS, "s1.png"), tagged_png(2, 2, 1), 5);
+        assert_eq!(h.tick("A").await, ["s1.png", "s2.png"]);
+    }
+
+    #[tokio::test]
+    async fn paused_screenshots_join_the_baseline_and_are_never_copied() {
+        let h = Harness::new();
+        h.tick("A").await;
+
+        let status = h.pipeline.set_paused(true);
+        assert!(status.paused);
+        h.add(&path(SHOTS, "while_paused.png"), 1);
+        assert!(h.tick("A").await.is_empty());
+
+        assert!(!h.pipeline.set_paused(false).paused);
+        assert!(
+            h.tick("A").await.is_empty(),
+            "a paused screenshot was copied after resuming"
+        );
+
+        h.add(&path(SHOTS, "after.png"), 2);
+        assert_eq!(h.tick("A").await, ["after.png"]);
+        assert_eq!(h.clipboard_tags(), [tag_pixel(2)]);
+
+        let statuses: Vec<bool> = h
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                PipelineEvent::Status(s) => Some(s.paused),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(statuses[..2], [true, false]);
+    }
+
+    #[tokio::test]
+    async fn pausing_before_the_first_look_still_records_the_baseline() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "old.png"), 1);
+        h.pipeline.set_paused(true);
+        h.tick("A").await;
+        h.pipeline.set_paused(false);
+        assert!(h.tick("A").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn screenshots_taken_while_disconnected_are_copied_after_reconnecting() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "old.png"), 1);
+        h.tick("A").await;
+
+        // Unplugged: the device manager reports no phone.
+        assert!(h.pipeline.tick(None).await.is_empty());
+        h.add(&path(SHOTS, "gap1.png"), 2);
+        h.add(&path(SHOTS, "gap2.png"), 3);
+        assert!(h.pipeline.tick(None).await.is_empty());
+
+        // Plugged back in: the old baseline is still there.
+        assert_eq!(h.tick("A").await, ["gap1.png", "gap2.png"]);
+        assert_eq!(h.clipboard_tags(), [tag_pixel(2), tag_pixel(3)]);
+    }
+
+    #[tokio::test]
+    async fn each_phone_has_its_own_baseline() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "a.png"), 1);
+        h.tick("A").await;
+        h.add(&path(SHOTS, "b.png"), 2);
+        // Phone B sees both files for the first time: both are its baseline.
+        assert!(h.tick("B").await.is_empty());
+        // Phone A still copies b.png, which is new to it.
+        assert_eq!(h.tick("A").await, ["b.png"]);
+    }
+
+    #[tokio::test]
+    async fn phones_that_are_not_ready_are_left_alone() {
+        let h = Harness::new();
+        let mut unauthorized = phone("A");
+        unauthorized.state = DeviceState::Unauthorized;
+        assert!(h.pipeline.tick(Some(&unauthorized)).await.is_empty());
+        assert_eq!(h.source.calls(), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn file_still_being_written_waits_for_a_stable_size() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source
+            .add_growing(&path(SHOTS, "slow.png"), tagged_png(4, 3, 5), 3);
+        assert_eq!(h.tick("A").await, ["slow.png"]);
+        let (_, stats, pulls) = h.source.calls();
+        // The first check plus three growing ones, then one that matches.
+        assert_eq!(stats, 5);
+        assert_eq!(pulls, 1);
+    }
+
+    #[tokio::test]
+    async fn stable_size_needs_two_matching_checks() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "x.png"), 1);
+        h.tick("A").await;
+        let (_, stats, _) = h.source.calls();
+        assert_eq!(stats, 2);
+    }
+
+    #[tokio::test]
+    async fn file_still_growing_after_every_check_is_left_for_the_next_tick() {
+        let h = Harness::new();
+        let mut config = h.pipeline.config();
+        config.stable_rounds = 2;
+        h.pipeline.set_config(config);
+        h.tick("A").await;
+        h.source
+            .add_growing(&path(SHOTS, "huge.png"), tagged_png(4, 3, 9), 4);
+
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.tick("A").await, ["huge.png"]);
+        assert!(h.errors().is_empty());
+    }
+
+    #[tokio::test]
+    async fn empty_file_is_not_stable() {
+        let h = Harness::new();
+        let mut config = h.pipeline.config();
+        config.stable_rounds = 2;
+        h.pipeline.set_config(config);
+        h.tick("A").await;
+        h.source.add(&path(SHOTS, "empty.png"), Vec::new());
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.source.calls().2, 0, "an empty file was pulled");
+    }
+
+    #[tokio::test]
+    async fn file_deleted_before_copying_is_dropped_quietly() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "gone.png"), 1);
+        let gone = path(SHOTS, "gone.png");
+        // Listed, then deleted before the size check.
+        let paths = h.source.list("A", &[SHOTS.to_owned()]).await.unwrap();
+        h.source.remove(&gone);
+        let ready = h.pipeline.wait_until_stable("A", paths).await.unwrap();
+        assert!(ready.is_empty());
+        assert!(h.tick("A").await.is_empty());
+        assert!(h.errors().is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_listing_is_reported_once_and_never_resets_the_baseline() {
+        let h = Harness::new();
+        h.add(&path(SHOTS, "old.png"), 1);
+        h.tick("A").await;
+
+        h.source.fail_next_lists(3);
+        for _ in 0..3 {
+            assert!(h.tick("A").await.is_empty());
+        }
+        assert_eq!(h.errors().len(), 1, "{:?}", h.errors());
+        assert!(
+            h.pipeline
+                .status()
+                .last_error
+                .unwrap()
+                .starts_with("Couldn't check the phone")
+        );
+
+        // Recovery: the error clears and old files are still not copied.
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.pipeline.status().last_error, None);
+        assert!(h.clipboard.images().is_empty());
+    }
+
+    #[tokio::test]
+    async fn listing_error_clears_when_the_phone_goes_away() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source.fail_next_lists(1);
+        h.tick("A").await;
+        assert!(h.pipeline.status().last_error.is_some());
+        h.pipeline.tick(None).await;
+        assert_eq!(h.pipeline.status().last_error, None);
+    }
+
+    #[tokio::test]
+    async fn failed_pull_is_retried_on_the_next_tick_without_duplicates() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "one.png"), 1);
+        h.add(&path(SHOTS, "two.png"), 2);
+        h.source.fail_next_pulls(1);
+
+        // The first pull fails: the phone may be gone, so the tick stops.
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.errors().len(), 1);
+        assert!(h.errors()[0].starts_with("Couldn't copy one.png from the phone"));
+        assert!(h.pipeline.status().last_error.is_some());
+
+        assert_eq!(h.tick("A").await, ["one.png", "two.png"]);
+        assert_eq!(h.pipeline.status().last_error, None);
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.clipboard.images().len(), 2);
+        assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn corrupt_screenshot_is_given_up_after_three_tries() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source
+            .add(&path(SHOTS, "bad.png"), b"\x89PNG broken".to_vec());
+        h.add(&path(SHOTS, "good.png"), 4);
+
+        // A local failure doesn't stop the tick: the next file is still copied.
+        assert_eq!(h.tick("A").await, ["good.png"]);
+        assert!(h.tick("A").await.is_empty());
+        assert!(h.tick("A").await.is_empty());
+        let errors = h.errors();
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(
+            errors[2].ends_with("ShotHop gave up on bad.png."),
+            "{errors:?}"
+        );
+
+        // Given up: no more tries.
+        let pulls = h.source.calls().2;
+        h.tick("A").await;
+        assert_eq!(h.source.calls().2, pulls);
+        assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn busy_clipboard_is_retried_on_the_next_tick() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "x.png"), 1);
+        h.clipboard.fail_next(1);
+        assert!(h.tick("A").await.is_empty());
+        assert!(h.errors()[0].contains("in use by another app"));
+        assert_eq!(h.tick("A").await, ["x.png"]);
+        assert_eq!(h.pipeline.status().last_error, None);
+    }
+
+    #[tokio::test]
+    async fn saving_can_be_turned_off() {
+        let h = Harness::new();
+        let mut config = h.pipeline.config();
+        config.save_dir = None;
+        h.pipeline.set_config(config);
+        h.tick("A").await;
+        h.add(&path(SHOTS, "x.png"), 1);
+        let copied = h.pipeline.tick(Some(&phone("A"))).await;
+        assert_eq!(copied[0].local_path, None);
+        assert!(!h.save_dir.exists());
+        assert!(h.temp_is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_save_still_copies_and_reports_it() {
+        let h = Harness::new();
+        // A file where the save folder should be.
+        std::fs::create_dir_all(h.save_dir.parent().unwrap()).unwrap();
+        std::fs::write(&h.save_dir, b"in the way").unwrap();
+        h.tick("A").await;
+        h.add(&path(SHOTS, "x.png"), 1);
+
+        let copied = h.pipeline.tick(Some(&phone("A"))).await;
+        assert_eq!(copied[0].local_path, None);
+        assert_eq!(h.clipboard.images().len(), 1);
+        let status = h.pipeline.status();
+        assert!(
+            status
+                .last_error
+                .unwrap()
+                .starts_with("x.png is on the clipboard, but saving a copy failed")
+        );
+        // The copy counts as done.
+        assert!(h.tick("A").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn custom_folders_are_watched_and_baselined_when_added() {
+        let h = Harness::new();
+        let custom = "/sdcard/My Shots";
+        h.add(&path(custom, "before.png"), 1);
+        h.tick("A").await;
+
+        // Not watched yet: nothing happens.
+        h.add(&path(custom, "unwatched.png"), 2);
+        assert!(h.tick("A").await.is_empty());
+
+        // Adding the folder records what's already in it.
+        h.pipeline
+            .set_custom_folders(vec![format!("{custom}/")])
+            .unwrap();
+        assert!(h.tick("A").await.is_empty());
+
+        h.add(&path(custom, "new.png"), 3);
+        assert_eq!(h.tick("A").await, ["new.png"]);
+    }
+
+    #[tokio::test]
+    async fn folder_created_after_connecting_is_watched() {
+        let h = Harness::new();
+        h.tick("A").await;
+        // /sdcard/Screenshots didn't exist at the first look (counted as empty).
+        h.add("/sdcard/Screenshots/first.png", 1);
+        assert_eq!(h.tick("A").await, ["first.png"]);
+    }
+
+    #[test]
+    fn custom_folders_must_be_full_paths() {
+        let h = Harness::new();
+        assert!(
+            h.pipeline
+                .set_custom_folders(vec!["DCIM/x".into()])
+                .is_err()
+        );
+        assert!(h.pipeline.config().custom_folders.is_empty());
+    }
+
+    #[test]
+    fn folders_include_defaults_once() {
+        let mut config = PipelineConfig::new(None);
+        config.custom_folders = vec![SHOTS.into(), "/sdcard/Extra/".into(), "bad".into()];
+        assert_eq!(
+            config.folders(),
+            [SHOTS, DCIM, "/sdcard/Screenshots", "/sdcard/Extra"]
+        );
+    }
+
+    #[tokio::test]
+    async fn other_files_are_ignored() {
+        let h = Harness::new();
+        h.tick("A").await;
+        h.source
+            .add(&path(SHOTS, "screen-recording.mp4"), vec![1, 2, 3]);
+        h.source
+            .add(&path(SHOTS, ".pending-1-x.png"), vec![1, 2, 3]);
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.source.calls().1, 0, "ignored files were checked");
+    }
+
+    #[tokio::test]
+    async fn stop_ends_ticks_and_the_run_loop() {
+        let h = Arc::new(Harness::new());
+        let run = tokio::spawn({
+            let h = h.clone();
+            async move {
+                h.pipeline
+                    .run(Duration::from_millis(5), || Some(phone("A")))
+                    .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        h.pipeline.stop().await;
+        tokio::time::timeout(Duration::from_secs(2), run)
+            .await
+            .expect("the run loop didn't stop")
+            .unwrap();
+        let lists = h.source.calls().0;
+        assert!(lists >= 1);
+        h.add(&path(SHOTS, "late.png"), 1);
+        assert!(h.tick("A").await.is_empty());
+        assert_eq!(h.source.calls().0, lists, "a tick ran after stop");
+    }
+
+    #[test]
+    fn events_serialize_in_camel_case() {
+        let copied = ScreenshotCopied {
+            file: "a.png".into(),
+            local_path: None,
+            time: 1,
+            device: "Pixel 8".into(),
+            serial: "S".into(),
+            width: 2,
+            height: 3,
+            latency_ms: 4,
+        };
+        let json = serde_json::to_value(PipelineStatus {
+            paused: true,
+            last_copied: Some(copied),
+            last_error: None,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "paused": true,
+                "lastCopied": {
+                    "file": "a.png", "localPath": null, "time": 1, "device": "Pixel 8",
+                    "serial": "S", "width": 2, "height": 3, "latencyMs": 4
+                },
+                "lastError": null
+            })
+        );
+    }
+}

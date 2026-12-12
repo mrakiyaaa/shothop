@@ -1,0 +1,236 @@
+//! Shell scripts the watcher runs on the phone, and parsers for their output.
+//!
+//! Every script ends by printing [`END_MARKER`]. Output without it means the
+//! call failed part-way (phone unplugged, adb error), so it's never mistaken
+//! for an empty folder.
+
+use super::{FileInfo, SourceError};
+
+/// The last line of every script's output.
+pub const END_MARKER: &str = "__SHOTHOP_END__";
+
+/// Starts a folder section in the listing output.
+const FOLDER_PREFIX: char = '>';
+/// Says a folder exists but couldn't be read.
+const UNREADABLE_PREFIX: char = '!';
+
+/// Checks a screenshot folder path and normalises it (no trailing `/`).
+/// Folders must be absolute phone paths without line breaks or NUL bytes.
+pub fn normalize_folder(folder: &str) -> Result<String, String> {
+    let trimmed = folder.trim();
+    if !trimmed.starts_with('/') {
+        return Err(format!(
+            "\"{trimmed}\" isn't a full phone path (it should start with /)"
+        ));
+    }
+    if trimmed.contains(['\n', '\r', '\0']) {
+        return Err("folder paths can't contain line breaks".into());
+    }
+    let normalized = trimmed.trim_end_matches('/');
+    if normalized.is_empty() {
+        return Err("the phone's root folder can't be watched".into());
+    }
+    Ok(normalized.to_owned())
+}
+
+/// Quotes `s` for the phone's `sh`.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// One script that lists every folder: a `>folder` line, then one file name
+/// per line. Missing folders print nothing; unreadable ones print `!folder`.
+pub fn list_script(folders: &[String]) -> String {
+    let quoted: Vec<String> = folders.iter().map(|f| shell_quote(f)).collect();
+    format!(
+        "for d in {}; do if [ -d \"$d\" ]; then echo \"{FOLDER_PREFIX}$d\"; \
+         ls -1 \"$d\" || echo \"{UNREADABLE_PREFIX}$d\"; fi; done; echo {END_MARKER}",
+        quoted.join(" ")
+    )
+}
+
+/// Parses [`list_script`] output into full file paths.
+pub fn parse_list(output: &str) -> Result<Vec<String>, SourceError> {
+    let body = strip_marker(output)?;
+    let mut folder: Option<&str> = None;
+    let mut paths = Vec::new();
+    for line in body.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(dir) = line.strip_prefix(FOLDER_PREFIX) {
+            folder = Some(dir);
+        } else if let Some(dir) = line.strip_prefix(UNREADABLE_PREFIX) {
+            return Err(SourceError::Failed(format!(
+                "the phone wouldn't list the folder {dir}"
+            )));
+        } else if line.is_empty() {
+            continue;
+        } else {
+            let dir = folder.ok_or_else(|| {
+                SourceError::Parse(format!("file name before any folder: {line:?}"))
+            })?;
+            paths.push(format!("{dir}/{line}"));
+        }
+    }
+    Ok(paths)
+}
+
+/// One script that prints `size mtime path` for each existing path.
+pub fn stat_script(paths: &[String]) -> String {
+    let quoted: Vec<String> = paths.iter().map(|p| shell_quote(p)).collect();
+    format!(
+        "stat -c '%s %Y %n' {} 2>/dev/null; echo {END_MARKER}",
+        quoted.join(" ")
+    )
+}
+
+/// Parses [`stat_script`] output. Lines that don't parse are skipped.
+pub fn parse_stat(output: &str) -> Result<Vec<FileInfo>, SourceError> {
+    let body = strip_marker(output)?;
+    Ok(body
+        .lines()
+        .filter_map(|line| {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let (size, rest) = line.split_once(' ')?;
+            let (mtime, path) = rest.split_once(' ')?;
+            Some(FileInfo {
+                path: path.to_owned(),
+                size: size.parse().ok()?,
+                mtime: mtime.parse().ok()?,
+            })
+        })
+        .collect())
+}
+
+/// Returns the output before the end marker, or an error if it's missing.
+fn strip_marker(output: &str) -> Result<&str, SourceError> {
+    let trimmed = output.trim_end();
+    let body = trimmed
+        .strip_suffix(END_MARKER)
+        .filter(|before| before.is_empty() || before.ends_with('\n'))
+        .ok_or_else(|| {
+            let last = trimmed.lines().last().unwrap_or("").trim();
+            SourceError::Failed(format!(
+                "the phone's answer was cut off (last line: {last:?})"
+            ))
+        })?;
+    Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folders(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn list_script_quotes_every_folder_and_ends_with_the_marker() {
+        let script = list_script(&folders(&[
+            "/sdcard/Pictures/Screenshots",
+            "/sdcard/It's mine",
+        ]));
+        assert!(
+            script
+                .starts_with("for d in '/sdcard/Pictures/Screenshots' '/sdcard/It'\\''s mine'; do")
+        );
+        assert!(script.ends_with("echo __SHOTHOP_END__"));
+    }
+
+    #[test]
+    fn parses_folders_and_files() {
+        let out = ">/sdcard/Pictures/Screenshots\r\n\
+                   Screenshot_20261212-101010.png\r\n\
+                   Screenshot 2.png\r\n\
+                   >/sdcard/DCIM/Screenshots\r\n\
+                   Screenshot_20261212_101011_com.app.jpg\r\n\
+                   __SHOTHOP_END__\r\n";
+        assert_eq!(
+            parse_list(out).unwrap(),
+            [
+                "/sdcard/Pictures/Screenshots/Screenshot_20261212-101010.png",
+                "/sdcard/Pictures/Screenshots/Screenshot 2.png",
+                "/sdcard/DCIM/Screenshots/Screenshot_20261212_101011_com.app.jpg",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_or_empty_folders_are_empty() {
+        assert!(parse_list("__SHOTHOP_END__\n").unwrap().is_empty());
+        assert!(
+            parse_list(">/sdcard/Screenshots\n__SHOTHOP_END__")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn output_without_the_marker_is_an_error() {
+        for out in [
+            "",
+            "error: device 'R5CT' not found\n",
+            ">/sdcard/Screenshots\nScreenshot_1.png\n",
+            ">/sdcard/Screenshots\nScreenshot_1.png__SHOTHOP_END__\n",
+        ] {
+            assert!(
+                matches!(parse_list(out), Err(SourceError::Failed(_))),
+                "{out:?} should fail"
+            );
+        }
+    }
+
+    #[test]
+    fn unreadable_folder_is_an_error() {
+        let out = ">/sdcard/Screenshots\n!/sdcard/Screenshots\n__SHOTHOP_END__\n";
+        assert!(matches!(parse_list(out), Err(SourceError::Failed(_))));
+    }
+
+    #[test]
+    fn file_before_folder_is_a_parse_error() {
+        assert!(matches!(
+            parse_list("stray\n__SHOTHOP_END__\n"),
+            Err(SourceError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn stat_script_and_parser() {
+        let script = stat_script(&folders(&["/sdcard/Screenshots/a b.png"]));
+        assert_eq!(
+            script,
+            "stat -c '%s %Y %n' '/sdcard/Screenshots/a b.png' 2>/dev/null; echo __SHOTHOP_END__"
+        );
+        let out = "1234 1765500000 /sdcard/Screenshots/a b.png\r\n\
+                   garbage\r\n\
+                   0 1765500001 /sdcard/Screenshots/c.png\r\n\
+                   __SHOTHOP_END__\r\n";
+        assert_eq!(
+            parse_stat(out).unwrap(),
+            [
+                FileInfo {
+                    path: "/sdcard/Screenshots/a b.png".into(),
+                    size: 1234,
+                    mtime: 1_765_500_000
+                },
+                FileInfo {
+                    path: "/sdcard/Screenshots/c.png".into(),
+                    size: 0,
+                    mtime: 1_765_500_001
+                },
+            ]
+        );
+        assert!(parse_stat("1 2 /x.png\n").is_err());
+    }
+
+    #[test]
+    fn folder_normalisation() {
+        assert_eq!(
+            normalize_folder(" /sdcard/My Shots/ ").unwrap(),
+            "/sdcard/My Shots"
+        );
+        assert!(normalize_folder("sdcard/Shots").is_err());
+        assert!(normalize_folder("/").is_err());
+        assert!(normalize_folder("/sdcard/a\nb").is_err());
+    }
+}

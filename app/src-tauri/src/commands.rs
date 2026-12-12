@@ -5,9 +5,13 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::adb::{Adb, AdbError, AdbVersion, Device, DeviceManager, DeviceStatus};
+use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, SystemClipboard};
 
 /// The device manager the app runs, shared with the commands.
 pub type AppDevices = Arc<DeviceManager<Adb>>;
+
+/// The screenshot pipeline the app runs, shared with the commands.
+pub type AppPipeline = Arc<Pipeline<AdbSource, SystemClipboard>>;
 
 /// Returns the version of the bundled adb.
 #[tauri::command]
@@ -34,4 +38,16 @@ pub fn select_device(
 #[tauri::command]
 pub fn get_status(devices: State<'_, AppDevices>) -> DeviceStatus {
     devices.status()
+}
+
+/// Returns the screenshot pipeline's status (also sent as the `pipeline-status` event).
+#[tauri::command]
+pub fn get_pipeline_status(pipeline: State<'_, AppPipeline>) -> PipelineStatus {
+    pipeline.status()
+}
+
+/// Pauses or resumes copying screenshots and returns the new status.
+#[tauri::command]
+pub fn set_paused(pipeline: State<'_, AppPipeline>, paused: bool) -> PipelineStatus {
+    pipeline.set_paused(paused)
 }
