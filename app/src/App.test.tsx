@@ -1,15 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import type { DeviceStatus } from "@/lib/api";
-import { connected, phone, status } from "@/test/fixtures";
+import type { DeviceStatus, PipelineStatus } from "@/lib/api";
+import { connected, copied, phone, pipelineStatus, status } from "@/test/fixtures";
 
 const invoke = vi.hoisted(() => vi.fn());
 const listen = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
-type Handler = (event: { payload: DeviceStatus }) => void;
+type Handler = (event: { payload: unknown }) => void;
 
 const samsung = phone();
 const huawei = phone({ serial: "HW1", model: "ELS NX9" });
@@ -20,11 +20,13 @@ const twoPhones = status({
   message: "Connected to SM S918B over USB.",
 });
 
-let handler: Handler | undefined;
+/** The latest listener for each event name. */
+let handlers: Record<string, Handler> = {};
 const unlisten = vi.fn();
 
 /** Answers each command; a function value is called with the command's arguments. */
-function answer(replies: Record<string, unknown>) {
+function answer(custom: Record<string, unknown>) {
+  const replies: Record<string, unknown> = { get_pipeline_status: pipelineStatus(), ...custom };
   invoke.mockImplementation((command: string, args?: unknown) => {
     if (!(command in replies)) return Promise.reject(`unexpected command ${command}`);
     const reply = replies[command];
@@ -33,7 +35,11 @@ function answer(replies: Record<string, unknown>) {
 }
 
 function emit(payload: DeviceStatus) {
-  act(() => handler?.({ payload }));
+  act(() => handlers["device-status"]?.({ payload }));
+}
+
+function emitPipeline(payload: PipelineStatus) {
+  act(() => handlers["pipeline-status"]?.({ payload }));
 }
 
 const version = { adb: "1.0.41", platformTools: "37.0.3-16887417" };
@@ -43,9 +49,9 @@ describe("App", () => {
     invoke.mockReset();
     listen.mockReset();
     unlisten.mockReset();
-    handler = undefined;
-    listen.mockImplementation((_event: string, h: Handler) => {
-      handler = h;
+    handlers = {};
+    listen.mockImplementation((event: string, h: Handler) => {
+      handlers[event] = h;
       return Promise.resolve(unlisten);
     });
   });
@@ -97,7 +103,7 @@ describe("App", () => {
       get_status: () => new Promise<DeviceStatus>((resolve) => (reply = resolve)),
     });
     render(<App />);
-    await waitFor(() => expect(handler).toBeDefined());
+    await waitFor(() => expect(handlers["device-status"]).toBeDefined());
 
     emit(connected());
     await act(async () => reply(status()));
@@ -159,6 +165,70 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    expect(unlisten).toHaveBeenCalled();
+    // Both the device and the pipeline listeners stop.
+    expect(unlisten).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the last copied screenshot and follows pipeline-status events", async () => {
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      get_pipeline_status: pipelineStatus({ lastCopied: copied({ file: "first.png" }) }),
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("last-copied")).toHaveTextContent("first.png"));
+    expect(listen).toHaveBeenCalledWith("pipeline-status", expect.any(Function));
+
+    emitPipeline(pipelineStatus({ lastCopied: copied({ file: "second.png" }) }));
+    expect(screen.getByTestId("last-copied")).toHaveTextContent("second.png");
+  });
+
+  it("pauses and resumes copying", async () => {
+    const setPaused = vi.fn((args: { paused: boolean }) =>
+      Promise.resolve(pipelineStatus({ paused: args.paused })),
+    );
+    answer({ adb_version: version, get_status: connected(), set_paused: setPaused });
+    render(<App />);
+
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    await waitFor(() => expect(pause).toBeEnabled());
+    fireEvent.click(pause);
+    expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(screen.getByTestId("paused-note")).toBeInTheDocument();
+    expect(setPaused).toHaveBeenLastCalledWith({ paused: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(setPaused).toHaveBeenLastCalledWith({ paused: false });
+    expect(screen.queryByTestId("paused-note")).not.toBeInTheDocument();
+  });
+
+  it("shows why pausing failed", async () => {
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      set_paused: () => Promise.reject("ShotHop is shutting down"),
+    });
+    render(<App />);
+    const pause = await screen.findByRole("button", { name: "Pause" });
+    await waitFor(() => expect(pause).toBeEnabled());
+    fireEvent.click(pause);
+    expect(await screen.findByTestId("pipeline-command-error")).toHaveTextContent(
+      "ShotHop is shutting down",
+    );
+
+    // A newer status from the core clears it.
+    emitPipeline(pipelineStatus());
+    expect(screen.queryByTestId("pipeline-command-error")).not.toBeInTheDocument();
+  });
+
+  it("shows pipeline problems from the core", async () => {
+    answer({ adb_version: version, get_status: connected() });
+    render(<App />);
+    await screen.findByText("SM S918B");
+    emitPipeline(pipelineStatus({ lastError: "Couldn't check the phone for new screenshots" }));
+    expect(screen.getByTestId("pipeline-error")).toHaveTextContent(
+      "Couldn't check the phone for new screenshots",
+    );
   });
 });

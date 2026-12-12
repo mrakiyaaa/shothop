@@ -44,6 +44,45 @@ export interface DeviceStatus {
 /** Name of the event the core sends whenever the status changes. */
 export const DEVICE_STATUS_EVENT = "device-status";
 
+/** A screenshot put on the clipboard (mirrors `ScreenshotCopied` in src-tauri/src/screenshot/pipeline.rs). */
+export interface ScreenshotCopied {
+  /** File name on the phone, for example "Screenshot_20261212-101010.png". */
+  file: string;
+  /** The saved copy on this PC, if saving is on and worked. */
+  localPath: string | null;
+  /** When it reached the clipboard, in milliseconds since the Unix epoch. */
+  time: number;
+  /** The phone's name. */
+  device: string;
+  serial: string;
+  width: number;
+  height: number;
+  /** Time from spotting the file to the clipboard being ready. */
+  latencyMs: number;
+}
+
+/** Mirrors `PipelineStatus` in src-tauri/src/screenshot/pipeline.rs. */
+export interface PipelineStatus {
+  paused: boolean;
+  lastCopied: ScreenshotCopied | null;
+  /** The current problem, cleared once things work again. */
+  lastError: string | null;
+}
+
+/** Mirrors `PipelineErrorEvent` in src-tauri/src/screenshot/pipeline.rs. */
+export interface PipelineError {
+  message: string;
+  file: string | null;
+  time: number;
+}
+
+/** Sent whenever the pipeline status changes. */
+export const PIPELINE_STATUS_EVENT = "pipeline-status";
+/** Sent for every screenshot put on the clipboard. */
+export const SCREENSHOT_COPIED_EVENT = "screenshot-copied";
+/** Sent when copying a screenshot goes wrong. */
+export const PIPELINE_ERROR_EVENT = "pipeline-error";
+
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
 }
@@ -66,6 +105,33 @@ export function getStatus(): Promise<DeviceStatus> {
 /** Calls `handler` with every new status. Resolves to a function that stops listening. */
 export function onDeviceStatus(handler: (status: DeviceStatus) => void): Promise<UnlistenFn> {
   return listen<DeviceStatus>(DEVICE_STATUS_EVENT, (event) => handler(event.payload));
+}
+
+/** The screenshot pipeline's status. */
+export function getPipelineStatus(): Promise<PipelineStatus> {
+  return invoke<PipelineStatus>("get_pipeline_status");
+}
+
+/** Pauses or resumes copying screenshots. Resolves to the new status. */
+export function setPaused(paused: boolean): Promise<PipelineStatus> {
+  return invoke<PipelineStatus>("set_paused", { paused });
+}
+
+/** Calls `handler` with every new pipeline status. Resolves to a function that stops listening. */
+export function onPipelineStatus(handler: (status: PipelineStatus) => void): Promise<UnlistenFn> {
+  return listen<PipelineStatus>(PIPELINE_STATUS_EVENT, (event) => handler(event.payload));
+}
+
+/** Calls `handler` for every screenshot put on the clipboard. */
+export function onScreenshotCopied(
+  handler: (copied: ScreenshotCopied) => void,
+): Promise<UnlistenFn> {
+  return listen<ScreenshotCopied>(SCREENSHOT_COPIED_EVENT, (event) => handler(event.payload));
+}
+
+/** Calls `handler` for every pipeline error. */
+export function onPipelineError(handler: (error: PipelineError) => void): Promise<UnlistenFn> {
+  return listen<PipelineError>(PIPELINE_ERROR_EVENT, (event) => handler(event.payload));
 }
 
 /** The name to show for a phone. */

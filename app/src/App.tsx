@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { DevicePicker } from "@/components/DevicePicker";
+import { ScreenshotPanel } from "@/components/ScreenshotPanel";
 import { StatusCard } from "@/components/StatusCard";
 import { useDeviceStatus } from "@/hooks/useDeviceStatus";
+import { usePipelineStatus } from "@/hooks/usePipelineStatus";
 import { type AdbVersion, errorMessage, getAdbVersion } from "@/lib/api";
 
 type AdbState =
@@ -14,6 +16,7 @@ function formatVersion(v: AdbVersion): string {
 function App() {
   const [adb, setAdb] = useState<AdbState>({ kind: "loading" });
   const { status, error, select } = useDeviceStatus();
+  const pipeline = usePipelineStatus();
 
   useEffect(() => {
     let active = true;
@@ -50,9 +53,20 @@ function App() {
         />
       )}
 
+      <ScreenshotPanel
+        status={pipeline.status}
+        onPauseChange={(paused) => void pipeline.setPaused(paused)}
+      />
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      )}
+
+      {pipeline.error && (
+        <p role="alert" className="text-sm text-destructive" data-testid="pipeline-command-error">
+          {pipeline.error}
         </p>
       )}
 
