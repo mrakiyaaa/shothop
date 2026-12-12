@@ -1,6 +1,6 @@
 # ShotHop build progress
 RUN: ACTIVE
-CURRENT: Phase 3
+CURRENT: Phase 4
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -8,7 +8,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 |---|---|---|---|---|
 | 1 Foundation | DONE | #1 | 2026-12-12 | Gates pass locally and in CI (Windows). Dev app shows bundled adb 1.0.41 (Platform-Tools 37.0.3). CI rustc 1.100 uses the new Cargo build-dir layout (test exes in `target/debug/build/<pkg>/<hash>/`). |
 | 2 Device layer | DONE | #2 | 2026-12-12 | Gates pass locally and in CI. Polls `adb devices -l` every 1.5 s; app starts the adb server on launch and stops it on exit. Tailwind v4 + shadcn/ui set up. Device test not run (no phone). |
-| 3 Screenshot pipeline | IN PROGRESS | | | |
+| 3 Screenshot pipeline | DONE | #3 | 2026-12-12 | Gates pass locally and in CI. Simulated (no phone): detection to clipboard median 493 ms, phone save to clipboard median 1,041 ms (release, 1080x2400). Soak: 1,000 simulated shots, 0 missed, 0 duplicates. `shothop-dev` needs `--features dev-cli`. Device tests not run (no phone). |
 | 4 Wi-Fi | TODO | | | |
 | 5 App shell | TODO | | | |
 | 6 Wizard, help and safety | TODO | | | |
