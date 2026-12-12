@@ -1,9 +1,11 @@
 import type {
+  AppSettings,
   Device,
   DeviceStatus,
   PipelineStatus,
   SavedPhone,
   ScreenshotCopied,
+  SettingsView,
   WifiStatus,
 } from "@/lib/api";
 
@@ -40,6 +42,7 @@ export function connected(device: Device = phone()): DeviceStatus {
 
 export function copied(overrides: Partial<ScreenshotCopied> = {}): ScreenshotCopied {
   return {
+    id: 1,
     file: "Screenshot_20261212-101010.png",
     localPath: "C:\\Pictures\\ShotHop\\Screenshot_20261212-101010.png",
     time: Date.UTC(2026, 11, 12, 10, 10, 11),
@@ -48,6 +51,7 @@ export function copied(overrides: Partial<ScreenshotCopied> = {}): ScreenshotCop
     width: 1080,
     height: 2400,
     latencyMs: 640,
+    thumbnail: "data:image/jpeg;base64,AAAA",
     ...overrides,
   };
 }
@@ -74,5 +78,25 @@ export function wifiStatus(overrides: Partial<WifiStatus> = {}): WifiStatus {
     reconnecting: null,
     pairing: { state: "idle", message: "" },
     ...overrides,
+  };
+}
+
+export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
+  return {
+    keepCopies: true,
+    saveFolder: null,
+    sound: true,
+    notifications: true,
+    startWithWindows: false,
+    imageScale: 100,
+    customFolders: [],
+    ...overrides,
+  };
+}
+
+export function settingsView(overrides: Partial<AppSettings> = {}): SettingsView {
+  return {
+    settings: appSettings(overrides),
+    defaultSaveFolder: "C:\\Users\\Me\\Pictures\\ShotHop",
   };
 }

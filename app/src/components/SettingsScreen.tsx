@@ -1,0 +1,246 @@
+import { ArrowLeft, FolderOpen, Plus, X } from "lucide-react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { type AppSettings, IMAGE_SCALES, type ImageScale, type SettingsView } from "@/lib/api";
+
+interface SettingsScreenProps {
+  view: SettingsView | null;
+  error: string | null;
+  saving: boolean;
+  onSave: (settings: AppSettings) => void;
+  onChooseFolder: () => void;
+  onBack: () => void;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 rounded-xl border bg-card p-3">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        {hint && (
+          <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        onCheckedChange={onChange}
+        className="mt-0.5"
+      />
+    </div>
+  );
+}
+
+/** Every setting, saved as soon as it changes. */
+export function SettingsScreen({
+  view,
+  error,
+  saving,
+  onSave,
+  onChooseFolder,
+  onBack,
+}: SettingsScreenProps) {
+  const [folder, setFolder] = useState("");
+  const folderId = useId();
+
+  const header = (
+    <header className="flex items-center gap-2">
+      <Button variant="ghost" size="icon-sm" aria-label="Back" onClick={onBack} autoFocus>
+        <ArrowLeft aria-hidden />
+      </Button>
+      <h1 className="text-xl font-semibold">Settings</h1>
+    </header>
+  );
+
+  if (!view) {
+    return (
+      <div className="space-y-4" data-testid="settings-screen">
+        {header}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">Loading settings...</p>
+        )}
+      </div>
+    );
+  }
+
+  const s = view.settings;
+  const change = (patch: Partial<AppSettings>) => onSave({ ...s, ...patch });
+  const saveFolder = s.saveFolder ?? view.defaultSaveFolder;
+
+  function addFolder(event: FormEvent) {
+    event.preventDefault();
+    const path = folder.trim();
+    if (!path) return;
+    onSave({ ...s, customFolders: [...s.customFolders, path] });
+    setFolder("");
+  }
+
+  return (
+    <div className="space-y-4" data-testid="settings-screen">
+      {header}
+
+      <Section title="Copies on this PC">
+        <Toggle
+          label="Keep a copy of each screenshot"
+          checked={s.keepCopies}
+          disabled={saving}
+          onChange={(keepCopies) => change({ keepCopies })}
+        />
+        {s.keepCopies && (
+          <div className="space-y-2">
+            <p className="text-xs text-muted-foreground">Saved in</p>
+            <p className="text-sm break-all" data-testid="save-folder">
+              {saveFolder ?? "No folder chosen"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={saving} onClick={onChooseFolder}>
+                <FolderOpen aria-hidden data-icon="inline-start" />
+                Change folder...
+              </Button>
+              {s.saveFolder !== null && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => change({ saveFolder: null })}
+                >
+                  Use the default folder
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Section>
+
+      <Section title="When a screenshot is copied">
+        <Toggle
+          label="Show a notification"
+          checked={s.notifications}
+          disabled={saving}
+          onChange={(notifications) => change({ notifications })}
+        />
+        <Toggle
+          label="Play a sound"
+          checked={s.sound}
+          disabled={saving}
+          onChange={(sound) => change({ sound })}
+        />
+      </Section>
+
+      <Section title="Image size">
+        <div role="group" aria-label="Image size" className="inline-flex rounded-lg border p-0.5">
+          {IMAGE_SCALES.map((scale: ImageScale) => (
+            <Button
+              key={scale}
+              size="sm"
+              variant={s.imageScale === scale ? "secondary" : "ghost"}
+              aria-pressed={s.imageScale === scale}
+              disabled={saving}
+              onClick={() => {
+                if (s.imageScale !== scale) change({ imageScale: scale });
+              }}
+            >
+              {scale}%
+            </Button>
+          ))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Smaller images paste faster into emails and chats. Saved copies keep the full size.
+        </p>
+      </Section>
+
+      <Section title="Start">
+        <Toggle
+          label="Start with Windows"
+          hint="ShotHop starts in the tray when you sign in."
+          checked={s.startWithWindows}
+          disabled={saving}
+          onChange={(startWithWindows) => change({ startWithWindows })}
+        />
+      </Section>
+
+      <Section title="Extra screenshot folders">
+        <p className="text-xs text-muted-foreground">
+          ShotHop already watches the usual folders. Add another if your phone or app saves
+          screenshots somewhere else.
+        </p>
+        {s.customFolders.length > 0 && (
+          <ul className="space-y-1" data-testid="custom-folders">
+            {s.customFolders.map((f) => (
+              <li key={f} className="flex items-center gap-2 text-sm">
+                <span className="min-w-0 flex-1 truncate" title={f}>
+                  {f}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Stop watching ${f}`}
+                  disabled={saving}
+                  onClick={() => change({ customFolders: s.customFolders.filter((c) => c !== f) })}
+                >
+                  <X aria-hidden />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form className="space-y-1" onSubmit={addFolder}>
+          <Label htmlFor={folderId}>Folder on the phone</Label>
+          <div className="flex gap-2">
+            <Input
+              id={folderId}
+              value={folder}
+              placeholder="/sdcard/MyApp/Screenshots"
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(e) => setFolder(e.target.value)}
+            />
+            <Button type="submit" variant="outline" disabled={saving || !folder.trim()}>
+              <Plus aria-hidden data-icon="inline-start" />
+              Add
+            </Button>
+          </div>
+        </form>
+      </Section>
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive" data-testid="settings-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

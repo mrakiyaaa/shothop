@@ -3,21 +3,28 @@
 pub mod adb;
 mod commands;
 pub mod logging;
+pub mod notify;
 pub mod screenshot;
+pub mod settings;
+mod shell;
+pub mod tray;
 pub mod wifi;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::{Emitter, Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use adb::manager::{POLL_INTERVAL, STATUS_EVENT};
 use adb::{Adb, DeviceManager, DeviceState, SidecarRunner};
+use notify::Notifier;
 use screenshot::save::default_save_dir;
 use screenshot::{
     AdbSource, COPIED_EVENT, ERROR_EVENT, Pipeline, PipelineConfig, PipelineEvent,
     STATUS_EVENT as PIPELINE_STATUS_EVENT, SystemClipboard, WATCH_INTERVAL,
 };
+use settings::SettingsManager;
+use shell::{AppTray, MAIN_WINDOW, MINIMIZED_FLAG, TauriJsonStore};
 use wifi::app::TauriStore;
 use wifi::{Timing, WIFI_STATUS_EVENT, WifiManager};
 
@@ -34,24 +41,62 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub fn run() {
     logging::init();
     let app = tauri::Builder::default()
+        // First, so a second launch hands over before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second start from the Windows sign-in entry stays in the tray.
+            if !args.iter().any(|a| a == MINIMIZED_FLAG) {
+                shell::show_main_window(app);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![MINIMIZED_FLAG]),
+        ))
+        .on_window_event(|window, event| {
+            // Closing the window keeps ShotHop running in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == MAIN_WINDOW
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             let adb = Adb::new(SidecarRunner::new(handle.clone()));
+
+            let settings: shell::AppSettingsManager = Arc::new(SettingsManager::load(
+                TauriJsonStore::settings(handle.clone()),
+            ));
+            let current = settings.get();
+            let notifier = Arc::new(Notifier::new(handle.config().identifier.clone()));
+            notifier.set_enabled(current.notifications, current.sound);
+            let default_save = default_save_dir();
+            let mut config = current.apply_to(
+                PipelineConfig::new(default_save.clone()),
+                default_save.as_deref(),
+            );
+            config.history_dir = handle.path().app_cache_dir().ok().map(|d| d.join("recent"));
+
             let emitter = handle.clone();
             let devices: commands::AppDevices =
                 Arc::new(DeviceManager::new(adb.clone(), move |status| {
                     if let Err(e) = emitter.emit(STATUS_EVENT, status) {
                         eprintln!("ShotHop could not send the device status to the window: {e}");
                     }
+                    if let Some(tray) = emitter.try_state::<AppTray>() {
+                        tray.update(&emitter, |i| i.device = status.clone());
+                    }
                 }));
             let emitter = handle.clone();
             let pipeline: commands::AppPipeline = Arc::new(Pipeline::new(
                 AdbSource::new(adb.clone()),
                 SystemClipboard,
-                PipelineConfig::new(default_save_dir()),
+                config,
                 move |event| send_pipeline_event(&emitter, event),
             ));
             let emitter = handle.clone();
@@ -64,12 +109,23 @@ pub fn run() {
                     if let Err(e) = emitter.emit(WIFI_STATUS_EVENT, status) {
                         eprintln!("ShotHop could not send the Wi-Fi status to the window: {e}");
                     }
+                    if let Some(tray) = emitter.try_state::<AppTray>() {
+                        tray.update(&emitter, |i| i.mode = status.mode);
+                    }
                 },
             ));
+            app.manage(settings);
+            app.manage(notifier);
             app.manage(adb);
             app.manage(devices.clone());
             app.manage(pipeline.clone());
             app.manage(wifi.clone());
+            let tray = AppTray::build(&handle)?;
+            app.manage(tray);
+            // Started by Windows at sign-in: stay in the tray.
+            if !std::env::args().any(|a| a == MINIMIZED_FLAG) {
+                shell::show_main_window(&handle);
+            }
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(WIFI_START_DELAY).await;
                 wifi.run(WIFI_CHECK_INTERVAL).await
@@ -104,6 +160,12 @@ pub fn run() {
             commands::connect_saved_phone,
             commands::forget_phone,
             commands::set_connection_mode,
+            commands::get_history,
+            commands::copy_again,
+            commands::show_in_folder,
+            commands::get_settings,
+            commands::update_settings,
+            commands::choose_save_folder,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -117,6 +179,9 @@ pub fn run() {
         if let RunEvent::Exit = event
             && let Some(adb) = handle.try_state::<Adb>()
         {
+            if let Some(tray) = handle.try_state::<AppTray>() {
+                tray.close();
+            }
             // Stop the adb server we started, so no adb.exe outlives the app
             // (a running adb.exe would also block updates and uninstalls).
             let adb = adb.inner().clone().with_timeout(SHUTDOWN_TIMEOUT);
@@ -137,6 +202,10 @@ pub fn run() {
                         .is_err()
                 {
                     eprintln!("ShotHop stopped waiting for a screenshot copy before quitting");
+                }
+                // This session's recent screenshots aren't kept.
+                if let Some(pipeline) = handle.try_state::<commands::AppPipeline>() {
+                    pipeline.clear_history();
                 }
                 // End the Wi-Fi sessions (FR-23) and stop reconnecting.
                 if let Some(wifi) = wifi
@@ -163,8 +232,27 @@ pub fn run() {
     });
 }
 
-/// Forwards a pipeline event to the window.
+/// Forwards a pipeline event to the window, the tray and the notifier.
 fn send_pipeline_event(app: &tauri::AppHandle, event: &PipelineEvent) {
+    match event {
+        PipelineEvent::Status(status) => {
+            if let Some(tray) = app.try_state::<AppTray>() {
+                tray.update(app, |i| {
+                    i.paused = status.paused;
+                    i.pipeline_error = status.last_error.is_some();
+                });
+            }
+        }
+        PipelineEvent::Copied(copied) => {
+            if let Some(notifier) = app.try_state::<Arc<Notifier>>() {
+                let preview = app
+                    .try_state::<commands::AppPipeline>()
+                    .and_then(|p| p.preview_file(copied.id));
+                notifier.copied(copied, preview);
+            }
+        }
+        _ => {}
+    }
     let sent = match event {
         PipelineEvent::Copied(copied) => app.emit(COPIED_EVENT, copied),
         PipelineEvent::Error(error) => app.emit(ERROR_EVENT, error),

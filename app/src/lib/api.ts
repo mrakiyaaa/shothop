@@ -47,6 +47,8 @@ export const DEVICE_STATUS_EVENT = "device-status";
 
 /** A screenshot put on the clipboard (mirrors `ScreenshotCopied` in src-tauri/src/screenshot/pipeline.rs). */
 export interface ScreenshotCopied {
+  /** Identifies the screenshot in this session's history. */
+  id: number;
   /** File name on the phone, for example "Screenshot_20261212-101010.png". */
   file: string;
   /** The saved copy on this PC, if saving is on and worked. */
@@ -60,6 +62,8 @@ export interface ScreenshotCopied {
   height: number;
   /** Time from spotting the file to the clipboard being ready. */
   latencyMs: number;
+  /** A small JPEG preview as a data: URL, when one could be made. */
+  thumbnail: string | null;
 }
 
 /** Mirrors `PipelineStatus` in src-tauri/src/screenshot/pipeline.rs. */
@@ -141,6 +145,37 @@ export type CodePairOutcome =
 
 /** Sent whenever the Wi-Fi status changes. */
 export const WIFI_STATUS_EVENT = "wifi-status";
+
+/** Image sizes the user can pick, in percent (mirrors `SCALES` in src-tauri/src/screenshot/resize.rs). */
+export const IMAGE_SCALES = [100, 75, 50] as const;
+export type ImageScale = (typeof IMAGE_SCALES)[number];
+
+/** Mirrors `AppSettings` in src-tauri/src/settings.rs. */
+export interface AppSettings {
+  keepCopies: boolean;
+  /** Where copies go; null means the default folder. */
+  saveFolder: string | null;
+  sound: boolean;
+  notifications: boolean;
+  startWithWindows: boolean;
+  imageScale: ImageScale;
+  /** Extra phone folders to watch, as full paths. */
+  customFolders: string[];
+}
+
+/** Mirrors `SettingsView` in src-tauri/src/settings.rs. */
+export interface SettingsView {
+  settings: AppSettings;
+  /** Where copies go when no folder is chosen. */
+  defaultSaveFolder: string | null;
+}
+
+/** Screens the tray can ask the window to show. */
+export type ShellAction = "main" | "settings" | "pair";
+/** Sent when the tray asks the window to show a screen. */
+export const SHELL_ACTION_EVENT = "shell-action";
+/** Sent with a plain-English error from a tray action. */
+export const SHELL_ERROR_EVENT = "shell-error";
 
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
@@ -241,6 +276,46 @@ export function forgetPhone(id: string): Promise<WifiStatus> {
 /** Switches between USB and Wi-Fi. */
 export function setConnectionMode(mode: ConnectionMode): Promise<WifiStatus> {
   return invoke<WifiStatus>("set_connection_mode", { mode });
+}
+
+/** This session's recent screenshots, newest first (at most 20). */
+export function getHistory(): Promise<ScreenshotCopied[]> {
+  return invoke<ScreenshotCopied[]>("get_history");
+}
+
+/** Puts a recent screenshot on the clipboard again. */
+export function copyAgain(id: number): Promise<ScreenshotCopied> {
+  return invoke<ScreenshotCopied>("copy_again", { id });
+}
+
+/** Opens the screenshot's folder in Explorer with the file selected. */
+export function showInFolder(id: number): Promise<void> {
+  return invoke<void>("show_in_folder", { id });
+}
+
+/** The settings, plus the default save folder. */
+export function getSettings(): Promise<SettingsView> {
+  return invoke<SettingsView>("get_settings");
+}
+
+/** Checks, saves and applies new settings. Resolves to what's now in effect. */
+export function updateSettings(settings: AppSettings): Promise<SettingsView> {
+  return invoke<SettingsView>("update_settings", { settings });
+}
+
+/** Asks the user for a save folder. Resolves to the folder, or null if cancelled. */
+export function chooseSaveFolder(): Promise<string | null> {
+  return invoke<string | null>("choose_save_folder");
+}
+
+/** Calls `handler` when the tray asks the window to show a screen. */
+export function onShellAction(handler: (action: ShellAction) => void): Promise<UnlistenFn> {
+  return listen<ShellAction>(SHELL_ACTION_EVENT, (event) => handler(event.payload));
+}
+
+/** Calls `handler` with errors from tray actions. */
+export function onShellError(handler: (message: string) => void): Promise<UnlistenFn> {
+  return listen<string>(SHELL_ERROR_EVENT, (event) => handler(event.payload));
 }
 
 /** The name to show for a phone. */

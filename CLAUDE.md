@@ -11,11 +11,17 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/` | Tauri 2 desktop app: React + TypeScript + Vite UI |
 | `app/src/lib/api.ts` | Typed wrappers for every Tauri command (the UI's only door to Rust) |
 | `app/src/components/` | React components; `components/ui/` holds shadcn/ui components (add more with `pnpm dlx shadcn@latest add <name>` from `app/`) |
-| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event) |
+| `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen) |
+| `app/scripts/screens.mjs` | Renders every screen into `docs/screens/` (`pnpm --filter app screens`; Vite + system Edge via `playwright-core`, fake Tauri core) |
 | `app/src-tauri/` | Rust core (crate `shothop`, lib `shothop_lib`) |
 | `app/src-tauri/src/adb/` | Everything that runs the bundled adb: `client.rs` (`Adb`), `devices.rs` (parser), `manager.rs` (`DeviceManager`) |
-| `app/src-tauri/src/screenshot/` | Screenshot pipeline: `ScreenshotSource` trait (`mod.rs`), `AdbSource`, phone shell scripts and parsers (`listing.rs`), `Pipeline` (watch, baseline, copy), clipboard, decode, save, and `sim.rs` (simulated phone + clipboard for tests) |
+| `app/src-tauri/src/screenshot/` | Screenshot pipeline: `ScreenshotSource` trait (`mod.rs`), `AdbSource`, phone shell scripts and parsers (`listing.rs`), `Pipeline` (watch, baseline, copy, last-20 history), clipboard, decode, `resize.rs` (image size, previews), save, and `sim.rs` (simulated phone + clipboard for tests) |
+| `app/src-tauri/src/settings.rs` | `AppSettings` (`settings.json` in `tauri-plugin-store`), validation, `SettingsManager`, applying settings to the pipeline |
+| `app/src-tauri/src/tray.rs` | What the tray shows (`tray_view`, pure and tested) and the four status icons |
+| `app/src-tauri/src/shell.rs` | Tauri glue: tray icon + menu (`AppTray`), show/hide the window, `shell-action`/`shell-error` events, the settings store |
+| `app/src-tauri/src/notify.rs` | "Screenshot copied" notification with preview (`tauri-winrt-notification`) and the chime (`rodio`), each switchable, one per burst |
 | `app/src-tauri/src/wifi/` | Wi-Fi: `parse.rs` (mdns, pair, connect, `ip` output), `qr.rs` (QR credentials + SVG), `flows.rs` (QR pairing, pairing code, cable once, reconnect over a `WifiAdb` trait), `saved.rs` (saved phones + mode), `manager.rs` (`WifiManager`: pairing, auto-reconnect, mode switch), `app.rs` (`tauri-plugin-store` + `DeviceView` glue), `fake.rs` (fake phone network for tests) |
+| `app/src-tauri/src/bin/fake-adb.rs` | Dev-only stand-in for `adb.exe` (one simulated USB phone) used by `scripts/perf-idle.ps1`; `--features dev-cli` |
 | `app/src-tauri/src/bin/shothop-dev.rs` | Dev-only CLI, built with `--features dev-cli`: `shothop-dev watch --once --timeout 15`, `shothop-dev simulate --count 20`, `shothop-dev wifi cable`, `shothop-dev wifi drop-test --address IP:PORT` |
 | `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test) |
 | `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
@@ -39,7 +45,9 @@ pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `site`.
 | Format | `pnpm format` |
 | Rust format / lint / test | `cd app/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | Site build | `pnpm --filter site build` |
-| Dev CLI lint / tests | `cd app/src-tauri && cargo clippy --all-targets --features dev-cli -- -D warnings && cargo test --features dev-cli --bin shothop-dev` |
+| Dev CLI lint / tests | `cd app/src-tauri && cargo clippy --all-targets --features dev-cli -- -D warnings && cargo test --features dev-cli --bin shothop-dev --bin fake-adb` |
+| Idle CPU/memory check (release build, simulated phone) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/perf-idle.ps1 [-Seconds 120] [-SkipBuild]` |
+| Render screens into `docs/screens/` | `pnpm --filter app screens` |
 | Device end-to-end test (phone attached; exits 0 with a message if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 [-Iterations 20] [-Reconnect] [-Release] [-Serial S]` |
 | Wi-Fi device test (USB phone on the PC's Wi-Fi; exits 0 if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-wifi.ps1 [-Iterations 3] [-ReconnectLimit 10]` |
 
@@ -54,6 +62,8 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 - Screenshot sources sit behind a **`ScreenshotSource` trait** so an iPhone source can be added in v2. The pipeline takes the active phone from `DeviceManager::status().active` and must never treat a failed adb call as an empty folder (phone scripts end with a marker).
 - Tests never touch the real clipboard except the single test in `tests/clipboard.rs`; use `screenshot::sim::MemoryClipboard`.
 - Command errors reach the UI as plain-English strings.
+- The app is a tray app: closing the window hides it, Quit is in the tray menu, `--minimized` starts it hidden (the start-with-Windows entry). Tray updates go through `AppTray::update`, which posts to the main thread; never call tray or menu methods from core threads directly.
+- The webview has a strict CSP (`img-src 'self' data:`): images reach the UI as `data:` URLs from Rust, never as file paths.
 - Logs never contain screenshots, file contents, user names or local paths.
 
 ## Coding rules

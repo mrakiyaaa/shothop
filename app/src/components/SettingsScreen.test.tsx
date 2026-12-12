@@ -1,0 +1,119 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { SettingsScreen } from "./SettingsScreen";
+import type { SettingsView } from "@/lib/api";
+import { appSettings, settingsView } from "@/test/fixtures";
+
+function setup(
+  view: SettingsView | null = settingsView(),
+  extra: { error?: string; saving?: boolean } = {},
+) {
+  const onSave = vi.fn();
+  const onChooseFolder = vi.fn();
+  const onBack = vi.fn();
+  render(
+    <SettingsScreen
+      view={view}
+      error={extra.error ?? null}
+      saving={extra.saving ?? false}
+      onSave={onSave}
+      onChooseFolder={onChooseFolder}
+      onBack={onBack}
+    />,
+  );
+  return { onSave, onChooseFolder, onBack };
+}
+
+describe("SettingsScreen", () => {
+  it("shows loading, then a load error", () => {
+    setup(null);
+    expect(screen.getByText("Loading settings...")).toBeInTheDocument();
+  });
+
+  it("shows why the settings couldn't load", () => {
+    setup(null, { error: "unexpected command get_settings" });
+    expect(screen.getByRole("alert")).toHaveTextContent("unexpected command get_settings");
+  });
+
+  it("shows every setting with its current value", () => {
+    setup();
+    expect(screen.getByRole("switch", { name: "Keep a copy of each screenshot" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Show a notification" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Play a sound" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Start with Windows" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "100%" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("save-folder")).toHaveTextContent("C:\\Users\\Me\\Pictures\\ShotHop");
+    // The default folder is in use: nothing to reset.
+    expect(
+      screen.queryByRole("button", { name: "Use the default folder" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("each switch saves its own setting", () => {
+    const { onSave } = setup();
+    const cases: [string, Partial<ReturnType<typeof appSettings>>][] = [
+      ["Keep a copy of each screenshot", { keepCopies: false }],
+      ["Show a notification", { notifications: false }],
+      ["Play a sound", { sound: false }],
+      ["Start with Windows", { startWithWindows: true }],
+    ];
+    for (const [name, patch] of cases) {
+      fireEvent.click(screen.getByRole("switch", { name }));
+      expect(onSave).toHaveBeenLastCalledWith(appSettings(patch));
+    }
+  });
+
+  it("picks the image size", () => {
+    const { onSave } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "75%" }));
+    expect(onSave).toHaveBeenLastCalledWith(appSettings({ imageScale: 75 }));
+    // Choosing the size already in use saves nothing.
+    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes and resets the save folder", () => {
+    const { onSave, onChooseFolder } = setup(settingsView({ saveFolder: "D:\\Shots" }));
+    expect(screen.getByTestId("save-folder")).toHaveTextContent("D:\\Shots");
+    fireEvent.click(screen.getByRole("button", { name: "Change folder..." }));
+    expect(onChooseFolder).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use the default folder" }));
+    expect(onSave).toHaveBeenLastCalledWith(appSettings({ saveFolder: null }));
+  });
+
+  it("hides the folder when copies are off", () => {
+    setup(settingsView({ keepCopies: false }));
+    expect(screen.queryByTestId("save-folder")).not.toBeInTheDocument();
+  });
+
+  it("adds and removes extra folders", () => {
+    const { onSave } = setup(settingsView({ customFolders: ["/sdcard/A"] }));
+    const input = screen.getByLabelText("Folder on the phone");
+    const add = screen.getByRole("button", { name: "Add" });
+    expect(add).toBeDisabled();
+    fireEvent.change(input, { target: { value: "  /sdcard/B  " } });
+    fireEvent.click(add);
+    expect(onSave).toHaveBeenLastCalledWith(
+      appSettings({ customFolders: ["/sdcard/A", "/sdcard/B"] }),
+    );
+    expect(input).toHaveValue("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop watching /sdcard/A" }));
+    expect(onSave).toHaveBeenLastCalledWith(appSettings({ customFolders: [] }));
+  });
+
+  it("disables changes while saving and shows errors", () => {
+    setup(settingsView(), { saving: true, error: "Can't watch that folder." });
+    expect(screen.getByRole("switch", { name: "Play a sound" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "50%" })).toBeDisabled();
+    expect(screen.getByTestId("settings-error")).toHaveTextContent("Can't watch that folder.");
+  });
+
+  it("goes back", () => {
+    const { onBack } = setup();
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(back).toHaveFocus();
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalled();
+  });
+});

@@ -1,13 +1,21 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import type { DeviceStatus, PipelineStatus, WifiStatus } from "@/lib/api";
+import type {
+  AppSettings,
+  DeviceStatus,
+  PipelineStatus,
+  ScreenshotCopied,
+  SettingsView,
+  WifiStatus,
+} from "@/lib/api";
 import {
   connected,
   copied,
   phone,
   pipelineStatus,
   savedPhone,
+  settingsView,
   status,
   wifiStatus,
 } from "@/test/fixtures";
@@ -37,6 +45,8 @@ function answer(custom: Record<string, unknown>) {
   const replies: Record<string, unknown> = {
     get_pipeline_status: pipelineStatus(),
     get_wifi_status: wifiStatus(),
+    get_history: [],
+    get_settings: settingsView(),
     ...custom,
   };
   invoke.mockImplementation((command: string, args?: unknown) => {
@@ -56,6 +66,14 @@ function emitPipeline(payload: PipelineStatus) {
 
 function emitWifi(payload: WifiStatus) {
   act(() => handlers["wifi-status"]?.({ payload }));
+}
+
+function emitCopied(payload: ScreenshotCopied) {
+  act(() => handlers["screenshot-copied"]?.({ payload }));
+}
+
+function emitShell(event: "shell-action" | "shell-error", payload: string) {
+  act(() => handlers[event]?.({ payload }));
 }
 
 const version = { adb: "1.0.41", platformTools: "37.0.3-16887417" };
@@ -181,8 +199,8 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    // The device, pipeline and Wi-Fi listeners all stop.
-    expect(unlisten).toHaveBeenCalledTimes(3);
+    // The device, pipeline, Wi-Fi, history and two tray listeners all stop.
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(6));
   });
 
   it("shows the last copied screenshot and follows pipeline-status events", async () => {
@@ -316,5 +334,139 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Pair over Wi-Fi" }));
     expect(await screen.findByRole("dialog", { name: "Pair over Wi-Fi" })).toBeInTheDocument();
     expect(await screen.findByTestId("qr-code")).toBeInTheDocument();
+  });
+
+  it("shows recent screenshots and adds new ones", async () => {
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      get_history: [copied({ id: 1, file: "old.png" })],
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getAllByTestId("grid-item")).toHaveLength(1));
+    emitCopied(copied({ id: 2, file: "new.png" }));
+    const items = screen.getAllByTestId("grid-item");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveAccessibleName(/^Copy new\.png again/);
+  });
+
+  it("copies a recent screenshot again and opens its folder", async () => {
+    const copyAgain = vi.fn(() => Promise.resolve(copied()));
+    const showInFolder = vi.fn(() => Promise.resolve(null));
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      get_history: [copied({ id: 5, file: "a.png" })],
+      copy_again: copyAgain,
+      show_in_folder: showInFolder,
+    });
+    render(<App />);
+    const item = await screen.findByTestId("grid-item");
+    fireEvent.click(item);
+    await waitFor(() => expect(copyAgain).toHaveBeenCalledWith({ id: 5 }));
+    expect(await screen.findByText("Copied a.png again. Press Ctrl+V to paste.")).toBeVisible();
+    fireEvent.contextMenu(item);
+    await waitFor(() => expect(showInFolder).toHaveBeenCalledWith({ id: 5 }));
+  });
+
+  it("shows why copying again failed", async () => {
+    answer({
+      adb_version: version,
+      get_status: connected(),
+      get_history: [copied({ id: 5, file: "a.png" })],
+      copy_again: () => Promise.reject("The file for a.png is gone."),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("grid-item"));
+    expect(await screen.findByTestId("grid-error")).toHaveTextContent(
+      "The file for a.png is gone.",
+    );
+  });
+
+  it("opens settings from the gear button and goes back", async () => {
+    answer({ adb_version: version, get_status: status() });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByTestId("settings-screen")).toBeInTheDocument();
+    expect(await screen.findByText("C:\\Users\\Me\\Pictures\\ShotHop")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+  });
+
+  it("settings changes are saved and survive a restart", async () => {
+    // A fake core that keeps the settings, like settings.json does.
+    let stored: SettingsView = settingsView();
+    const update = vi.fn((args: { settings: AppSettings }) => {
+      stored = { ...stored, settings: args.settings };
+      return Promise.resolve(stored);
+    });
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_settings: () => Promise.resolve(stored),
+      update_settings: update,
+    });
+    const first = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Play a sound" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({
+        settings: expect.objectContaining({ sound: false }) as AppSettings,
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "50%" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "50%" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({
+        settings: expect.objectContaining({ sound: false, imageScale: 50 }) as AppSettings,
+      }),
+    );
+    first.unmount();
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByRole("switch", { name: "Play a sound" })).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: "Show a notification" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "50%" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("the tray opens settings and the pairing dialog", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      start_qr_pairing: { payload: "WIFI:T:ADB;S:a;P:b;;", svg: "<svg></svg>" },
+      cancel_pairing: wifiStatus(),
+    });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    await waitFor(() => expect(handlers["shell-action"]).toBeDefined());
+    emitShell("shell-action", "settings");
+    expect(await screen.findByTestId("settings-screen")).toBeInTheDocument();
+    emitShell("shell-action", "pair");
+    expect(await screen.findByRole("dialog", { name: "Pair over Wi-Fi" })).toBeInTheDocument();
+    expect(screen.getByTestId("status-card")).toBeInTheDocument();
+  });
+
+  it("shows errors from the tray", async () => {
+    answer({ adb_version: version, get_status: status() });
+    render(<App />);
+    await screen.findByText("No phone connected");
+    await waitFor(() => expect(handlers["shell-error"]).toBeDefined());
+    emitShell("shell-error", "Pair your phone first.");
+    expect(screen.getByTestId("shell-error")).toHaveTextContent("Pair your phone first.");
+  });
+
+  it("disconnects a Wi-Fi phone from the status card", async () => {
+    const setMode = vi.fn(() => Promise.resolve(wifiStatus({ mode: "usb" })));
+    const wifiPhone = phone({ serial: "192.168.1.20:41235", transport: "wifi" });
+    answer({
+      adb_version: version,
+      get_status: connected(wifiPhone),
+      get_wifi_status: wifiStatus({ mode: "wifi", savedPhones: [savedPhone()] }),
+      set_connection_mode: setMode,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Wi-Fi" }));
+    await waitFor(() => expect(setMode).toHaveBeenCalledWith({ mode: "usb" }));
   });
 });

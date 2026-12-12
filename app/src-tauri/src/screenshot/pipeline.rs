@@ -1,8 +1,8 @@
 //! The pipeline: watch the active phone, and copy each new screenshot to the
 //! clipboard (and a local folder), oldest first.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::clipboard::ClipboardSink;
 use super::decode::decode_file;
 use super::listing::{normalize_folder, valid_phone_id};
+use super::resize::{scale_image, thumbnail_data_url, valid_scale, write_thumbnail};
 use super::save::{TEMP_PREFIX, remove_stale_temp_dirs, sanitize_file_name, save_copy};
 use super::{
     DEFAULT_FOLDERS, FileInfo, ScreenshotSource, SourceError, file_name, is_image_path, parent,
@@ -49,6 +50,13 @@ pub struct PipelineConfig {
     pub stable_rounds: u32,
     /// Where temporary folders go; `None` means the system temp folder.
     pub temp_root: Option<PathBuf>,
+    /// Size of the image put on the clipboard, in percent of the original
+    /// (100, 75 or 50). Saved copies always keep the original.
+    pub scale_percent: u8,
+    /// Where this session's recent screenshots are kept, so they can be
+    /// copied again; `None` keeps no history. Emptied when the pipeline
+    /// starts and stops.
+    pub history_dir: Option<PathBuf>,
 }
 
 impl PipelineConfig {
@@ -60,6 +68,8 @@ impl PipelineConfig {
             stable_interval: Duration::from_millis(300),
             stable_rounds: 10,
             temp_root: None,
+            scale_percent: 100,
+            history_dir: None,
         }
     }
 
@@ -85,6 +95,8 @@ impl PipelineConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotCopied {
+    /// Identifies the screenshot in this session's history.
+    pub id: u64,
     /// File name on the phone, for example `Screenshot_20261212-101010.png`.
     pub file: String,
     /// The saved copy on this PC, if saving is on and worked.
@@ -95,10 +107,26 @@ pub struct ScreenshotCopied {
     pub device: String,
     /// The phone's adb serial.
     pub serial: String,
+    /// Size of the image put on the clipboard (after shrinking, if on).
     pub width: u32,
     pub height: u32,
     /// Time from spotting the file to the clipboard being ready.
     pub latency_ms: u64,
+    /// A small JPEG preview as a `data:` URL, when one could be made.
+    pub thumbnail: Option<String>,
+}
+
+/// How many recent screenshots the window shows and can copy again.
+pub const HISTORY_LIMIT: usize = 20;
+
+/// A recent screenshot and its files in the history folder.
+#[derive(Debug, Clone)]
+struct HistoryItem {
+    copied: ScreenshotCopied,
+    /// The original image, kept for this session.
+    file: Option<PathBuf>,
+    /// A small preview for notifications.
+    preview: Option<PathBuf>,
 }
 
 /// Payload of the `pipeline-error` event.
@@ -162,6 +190,9 @@ struct State {
     error_kind: Option<ErrorKind>,
     /// Failed folder checks in a row.
     listing_failures: u32,
+    /// Recent screenshots, newest first, at most [`HISTORY_LIMIT`].
+    history: VecDeque<HistoryItem>,
+    next_id: u64,
 }
 
 /// Failed folder checks in a row before the problem is shown. An unplugged
@@ -207,6 +238,8 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 status: PipelineStatus::default(),
                 error_kind: None,
                 listing_failures: 0,
+                history: VecDeque::new(),
+                next_id: 1,
             }),
             paused: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
@@ -401,7 +434,9 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 continue;
             }
             match self.copy_one(device, &info, detected_at).await {
-                Ok((done, save_error)) => {
+                Ok((item, save_error)) => {
+                    let done = item.copied.clone();
+                    self.push_history(item);
                     self.mark_seen(key, &info.path);
                     let clear_file_error = {
                         let mut state = self.state();
@@ -530,19 +565,21 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     }
 
     /// Pulls one screenshot to a temporary folder, puts it on the clipboard
-    /// and saves a copy. The temporary folder is always removed.
+    /// (shrunk if the user asked), saves a copy and keeps it in the history
+    /// folder. The temporary folder is always removed.
     async fn copy_one(
         &self,
         device: &Device,
         info: &FileInfo,
         detected_at: Instant,
-    ) -> Result<(ScreenshotCopied, Option<String>), CopyError> {
+    ) -> Result<(HistoryItem, Option<String>), CopyError> {
         let name = file_name(&info.path).to_owned();
         let local_error = |message: String| CopyError {
             message,
             phone: false,
         };
-        let temp_root = self.config().temp_root.unwrap_or_else(std::env::temp_dir);
+        let config = self.config();
+        let temp_root = config.temp_root.clone().unwrap_or_else(std::env::temp_dir);
         let tmp = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
             .tempdir_in(temp_root)
@@ -556,30 +593,26 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 phone: true,
             })?;
 
+        let id = self.next_id();
         let clipboard = self.clipboard.clone();
-        let save_dir = self.config().save_dir;
         let save_name = name.clone();
-        let (width, height, ready_at, saved) = tokio::task::spawn_blocking(move || {
-            let image = decode_file(&local)?;
-            let (width, height) = image.dimensions();
-            clipboard.set_image(&image)?;
-            let ready_at = Instant::now();
-            drop(image);
-            let saved = save_dir.map(|dir| save_copy(&local, &dir, &save_name));
-            Ok::<_, String>((width, height, ready_at, saved))
+        let blocking_config = config.clone();
+        let done = tokio::task::spawn_blocking(move || {
+            copy_file(&local, clipboard.as_ref(), &blocking_config, id, &save_name)
         })
         .await
         .map_err(|e| local_error(format!("Copying {name} stopped unexpectedly: {e}")))?
         .map_err(|e| local_error(format!("Couldn't copy {name}: {e}")))?;
         drop(tmp);
 
-        let latency_ms =
-            u64::try_from(ready_at.duration_since(detected_at).as_millis()).unwrap_or(u64::MAX);
+        let latency_ms = u64::try_from(done.ready_at.duration_since(detected_at).as_millis())
+            .unwrap_or(u64::MAX);
+        let (width, height) = (done.width, done.height);
         log::info!(
             "screenshot ({width}x{height}) on the clipboard {latency_ms} ms after it was spotted"
         );
 
-        let (local_path, save_error) = match saved {
+        let (local_path, save_error) = match done.saved {
             Some(Ok(path)) => (Some(path.to_string_lossy().into_owned()), None),
             Some(Err(e)) => (
                 None,
@@ -590,6 +623,7 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             None => (None, None),
         };
         let copied = ScreenshotCopied {
+            id,
             file: name,
             local_path,
             time: now_ms(),
@@ -598,8 +632,114 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             width,
             height,
             latency_ms,
+            thumbnail: done.thumbnail,
         };
-        Ok((copied, save_error))
+        let item = HistoryItem {
+            copied,
+            file: done.kept,
+            preview: done.preview,
+        };
+        Ok((item, save_error))
+    }
+
+    fn next_id(&self) -> u64 {
+        let mut state = self.state();
+        let id = state.next_id;
+        state.next_id += 1;
+        id
+    }
+
+    /// Adds a screenshot to the history, dropping (and deleting) the oldest
+    /// beyond [`HISTORY_LIMIT`].
+    fn push_history(&self, item: HistoryItem) {
+        let dropped: Vec<HistoryItem> = {
+            let mut state = self.state();
+            state.history.push_front(item);
+            let keep = state.history.len().min(HISTORY_LIMIT);
+            state.history.split_off(keep).into()
+        };
+        for old in dropped {
+            remove_history_files(&old);
+        }
+    }
+
+    /// This session's recent screenshots, newest first.
+    pub fn history(&self) -> Vec<ScreenshotCopied> {
+        self.state()
+            .history
+            .iter()
+            .map(|item| item.copied.clone())
+            .collect()
+    }
+
+    /// The preview image of a recent screenshot, for notifications.
+    pub fn preview_file(&self, id: u64) -> Option<PathBuf> {
+        self.find_history(id).and_then(|item| item.preview)
+    }
+
+    fn find_history(&self, id: u64) -> Option<HistoryItem> {
+        self.state()
+            .history
+            .iter()
+            .find(|item| item.copied.id == id)
+            .cloned()
+    }
+
+    /// The file to show in Explorer for a recent screenshot: the saved copy
+    /// if there is one, else the copy kept for this session.
+    pub fn file_to_show(&self, id: u64) -> Result<PathBuf, String> {
+        let item = self
+            .find_history(id)
+            .ok_or_else(|| "That screenshot is no longer in the list.".to_owned())?;
+        item.copied
+            .local_path
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+            .or(item.file.filter(|p| p.is_file()))
+            .ok_or_else(|| "The file for that screenshot is gone.".to_owned())
+    }
+
+    /// Puts a recent screenshot on the clipboard again, at the current image size.
+    pub async fn copy_again(&self, id: u64) -> Result<ScreenshotCopied, String> {
+        let item = self
+            .find_history(id)
+            .ok_or_else(|| "That screenshot is no longer in the list.".to_owned())?;
+        let source = item
+            .file
+            .clone()
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                item.copied
+                    .local_path
+                    .as_ref()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file())
+            })
+            .ok_or_else(|| format!("The file for {} is gone.", item.copied.file))?;
+        let clipboard = self.clipboard.clone();
+        let scale = self.config().scale_percent;
+        let name = item.copied.file.clone();
+        tokio::task::spawn_blocking(move || {
+            let image = scale_image(decode_file(&source)?, scale);
+            clipboard.set_image(&image)
+        })
+        .await
+        .map_err(|e| format!("Copying {name} stopped unexpectedly: {e}"))?
+        .map_err(|e| format!("Couldn't copy {name} again: {e}"))?;
+        log::info!("a recent screenshot was copied again");
+        Ok(item.copied)
+    }
+
+    /// Deletes this session's history folder and forgets the list.
+    pub fn clear_history(&self) {
+        self.state().history.clear();
+        if let Some(dir) = self.config().history_dir
+            && dir.exists()
+            && let Err(e) = std::fs::remove_dir_all(&dir)
+        {
+            log::warn!("couldn't empty the recent screenshots folder: {}", e.kind());
+        }
     }
 
     /// Ticks every `interval` with the phone `active` returns, until [`Pipeline::stop`].
@@ -614,6 +754,10 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         .unwrap_or(0);
         if removed > 0 {
             log::info!("removed {removed} temporary folders left by an earlier run");
+        }
+        // Recent screenshots from an earlier run aren't listed any more.
+        if let Some(dir) = self.config().history_dir {
+            let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
         }
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -632,6 +776,97 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     pub async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         let _tick = self.tick_lock.lock().await;
+    }
+}
+
+/// What [`copy_file`] did.
+struct CopiedFile {
+    width: u32,
+    height: u32,
+    ready_at: Instant,
+    /// The saved copy, if saving is on.
+    saved: Option<std::io::Result<PathBuf>>,
+    thumbnail: Option<String>,
+    /// The original kept in the history folder.
+    kept: Option<PathBuf>,
+    preview: Option<PathBuf>,
+}
+
+/// The blocking part of copying a screenshot: decode, shrink, clipboard,
+/// then (after the clipboard is ready) the saved copy, previews and the
+/// history copy. Only decoding and the clipboard can fail it.
+fn copy_file<C: ClipboardSink>(
+    local: &Path,
+    clipboard: &C,
+    config: &PipelineConfig,
+    id: u64,
+    name: &str,
+) -> Result<CopiedFile, String> {
+    let image = scale_image(decode_file(local)?, valid_scale(config.scale_percent));
+    let (width, height) = image.dimensions();
+    clipboard.set_image(&image)?;
+    let ready_at = Instant::now();
+    let saved = config
+        .save_dir
+        .as_ref()
+        .map(|dir| save_copy(local, dir, name));
+    let thumbnail = thumbnail_data_url(&image)
+        .map_err(|e| log::warn!("{e}"))
+        .ok();
+    let (kept, preview) = match &config.history_dir {
+        Some(dir) => keep_in_history(local, &image, dir, id),
+        None => (None, None),
+    };
+    Ok(CopiedFile {
+        width,
+        height,
+        ready_at,
+        saved,
+        thumbnail,
+        kept,
+        preview,
+    })
+}
+
+/// Copies the original into the history folder as `<id>.<ext>` and writes
+/// a preview `<id>-preview.jpg`. Failures only cost the feature.
+fn keep_in_history(
+    local: &Path,
+    image: &image::RgbaImage,
+    dir: &Path,
+    id: u64,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        log::warn!("couldn't make the recent screenshots folder: {}", e.kind());
+        return (None, None);
+    }
+    let ext = local
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("png");
+    let kept = dir.join(format!("{id}.{ext}"));
+    let kept = match std::fs::copy(local, &kept) {
+        Ok(_) => Some(kept),
+        Err(e) => {
+            log::warn!("couldn't keep a recent screenshot: {}", e.kind());
+            None
+        }
+    };
+    let preview = dir.join(format!("{id}-preview.jpg"));
+    let preview = match write_thumbnail(image, &preview) {
+        Ok(()) => Some(preview),
+        Err(_) => {
+            log::warn!("couldn't make a notification preview");
+            None
+        }
+    };
+    (kept, preview)
+}
+
+fn remove_history_files(item: &HistoryItem) {
+    for path in [&item.file, &item.preview].into_iter().flatten() {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -1299,9 +1534,159 @@ mod tests {
         assert_eq!(h.source.calls().0, lists, "a tick ran after stop");
     }
 
+    /// A harness that keeps a history in `<tmp>/history`.
+    fn with_history(h: &Harness) -> PathBuf {
+        let dir = h.temp_root.parent().unwrap().join("history");
+        let mut config = h.pipeline.config();
+        config.history_dir = Some(dir.clone());
+        h.pipeline.set_config(config);
+        dir
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .map(|d| {
+                d.map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn history_keeps_the_newest_twenty_with_previews() {
+        let h = Harness::new();
+        let dir = with_history(&h);
+        assert!(h.tick("A").await.is_empty());
+        for i in 0..25u32 {
+            h.source.add_with_mtime(
+                &path(SHOTS, &format!("s{i:02}.png")),
+                tagged_png(40, 80, i + 1),
+                1_000 + i64::from(i),
+            );
+        }
+        assert_eq!(h.tick("A").await.len(), 25);
+
+        let history = h.pipeline.history();
+        assert_eq!(history.len(), HISTORY_LIMIT);
+        // Newest first, ids unique and increasing with age.
+        assert_eq!(history[0].file, "s24.png");
+        assert_eq!(history[19].file, "s05.png");
+        assert!(history.windows(2).all(|w| w[0].id > w[1].id));
+        assert!(history.iter().all(|c| {
+            c.thumbnail
+                .as_deref()
+                .is_some_and(|t| t.starts_with("data:image/jpeg;base64,"))
+        }));
+        // Only the files of the listed screenshots stay on disk.
+        let mut expected: Vec<String> = history
+            .iter()
+            .flat_map(|c| [format!("{}.png", c.id), format!("{}-preview.jpg", c.id)])
+            .collect();
+        expected.sort();
+        assert_eq!(files_in(&dir), expected);
+        assert!(h.pipeline.preview_file(history[0].id).unwrap().is_file());
+
+        h.pipeline.clear_history();
+        assert!(h.pipeline.history().is_empty());
+        assert!(!dir.exists());
+    }
+
+    #[tokio::test]
+    async fn copy_again_puts_the_screenshot_back_on_the_clipboard() {
+        let h = Harness::new();
+        with_history(&h);
+        let mut config = h.pipeline.config();
+        config.save_dir = None;
+        h.pipeline.set_config(config);
+        assert!(h.tick("A").await.is_empty());
+        h.source
+            .add_with_mtime(&path(SHOTS, "a.png"), tagged_png(40, 80, 1), 1);
+        h.source
+            .add_with_mtime(&path(SHOTS, "b.png"), tagged_png(40, 80, 2), 2);
+        assert_eq!(h.tick("A").await, ["a.png", "b.png"]);
+        let first = h.pipeline.history()[1].clone();
+        assert_eq!(first.file, "a.png");
+
+        let again = h.pipeline.copy_again(first.id).await.unwrap();
+        assert_eq!(again.id, first.id);
+        assert_eq!(
+            h.clipboard_tags(),
+            [tag_pixel(1), tag_pixel(2), tag_pixel(1)]
+        );
+        // Without a saved copy, Explorer shows the session copy.
+        let shown = h.pipeline.file_to_show(first.id).unwrap();
+        assert!(shown.is_file());
+
+        assert!(h.pipeline.copy_again(999).await.is_err());
+        assert!(h.pipeline.file_to_show(999).is_err());
+    }
+
+    #[tokio::test]
+    async fn show_in_folder_prefers_the_saved_copy() {
+        let h = Harness::new();
+        with_history(&h);
+        assert!(h.tick("A").await.is_empty());
+        h.add(&path(SHOTS, "a.png"), 1);
+        h.tick("A").await;
+        let copied = h.pipeline.history()[0].clone();
+        assert_eq!(
+            h.pipeline.file_to_show(copied.id).unwrap(),
+            h.save_dir.join("a.png")
+        );
+        // The saved copy was deleted: fall back to the session copy.
+        std::fs::remove_file(h.save_dir.join("a.png")).unwrap();
+        let shown = h.pipeline.file_to_show(copied.id).unwrap();
+        assert_ne!(shown, h.save_dir.join("a.png"));
+        assert!(shown.is_file());
+    }
+
+    #[tokio::test]
+    async fn without_a_history_folder_nothing_is_kept_on_disk() {
+        let h = Harness::new();
+        assert!(h.tick("A").await.is_empty());
+        h.add(&path(SHOTS, "a.png"), 1);
+        h.tick("A").await;
+        let copied = h.pipeline.history()[0].clone();
+        assert!(copied.thumbnail.is_some());
+        assert!(h.pipeline.preview_file(copied.id).is_none());
+        // Still copyable again from the saved copy.
+        h.pipeline.copy_again(copied.id).await.unwrap();
+        assert_eq!(h.clipboard.images().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn shrinks_the_clipboard_image_but_saves_the_original() {
+        let h = Harness::new();
+        let mut config = h.pipeline.config();
+        config.scale_percent = 50;
+        h.pipeline.set_config(config);
+        assert!(h.tick("A").await.is_empty());
+        h.source
+            .add(&path(SHOTS, "a.png"), tagged_png(1080, 2400, 1));
+        h.tick("A").await;
+
+        let image = &h.clipboard.images()[0];
+        assert_eq!((image.width, image.height), (540, 1200));
+        let copied = h.pipeline.history()[0].clone();
+        assert_eq!((copied.width, copied.height), (540, 1200));
+        let saved = image::open(h.save_dir.join("a.png")).unwrap();
+        assert_eq!((saved.width(), saved.height()), (1080, 2400));
+
+        // Copy again follows the current setting.
+        let mut config = h.pipeline.config();
+        config.scale_percent = 75;
+        h.pipeline.set_config(config);
+        h.pipeline.copy_again(copied.id).await.unwrap();
+        let image = &h.clipboard.images()[1];
+        assert_eq!((image.width, image.height), (810, 1800));
+    }
+
     #[test]
     fn events_serialize_in_camel_case() {
         let copied = ScreenshotCopied {
+            id: 7,
             file: "a.png".into(),
             local_path: None,
             time: 1,
@@ -1310,6 +1695,7 @@ mod tests {
             width: 2,
             height: 3,
             latency_ms: 4,
+            thumbnail: None,
         };
         let json = serde_json::to_value(PipelineStatus {
             paused: true,
@@ -1322,6 +1708,7 @@ mod tests {
             serde_json::json!({
                 "paused": true,
                 "lastCopied": {
+                    "id": 7, "thumbnail": null,
                     "file": "a.png", "localPath": null, "time": 1, "device": "Pixel 8",
                     "serial": "S", "width": 2, "height": 3, "latencyMs": 4
                 },
