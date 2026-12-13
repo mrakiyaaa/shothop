@@ -24,6 +24,7 @@ First stable release candidate.
 ### Fixed since 0.1.0-beta.1
 
 - A busy clipboard could leave an older screenshot on the clipboard.
+- A change that only mentioned `[critical]` in the release notes could mark an update as one that can't be put off.
 - The list of already-seen screenshots grew for as long as ShotHop ran.
 - Clearer messages for a full or read-only save folder, a busy clipboard, and a missing or crashed adb.
 
