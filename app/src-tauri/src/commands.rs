@@ -16,6 +16,7 @@ use crate::support::{AboutInfo, export_to_file, windows_version};
 use crate::updater::{InstallOutcome, TauriUpdates, UpdateManager, UpdateStatus, release_url};
 use crate::wifi::app::TauriStore;
 use crate::wifi::{CodePairOutcome, ConnectionMode, QrPairing, WifiError, WifiManager, WifiStatus};
+use crate::window::{PendingRequests, WindowRequests};
 
 /// The device manager the app runs, shared with the commands.
 pub type AppDevices = Arc<DeviceManager<Adb>>;
@@ -469,4 +470,14 @@ mod tests {
         assert!(text.contains("Check for updates: on"));
         assert!(!text.contains("Shots"), "{text}");
     }
+}
+
+// ----- Window -----
+
+/// Called by the page once it listens for events: returns what was asked of
+/// the window before then (a screen to open, a tray error, the Wireless
+/// debugging reminder). Later requests arrive as events.
+#[tauri::command]
+pub fn take_shell_requests(requests: State<'_, Arc<WindowRequests>>) -> PendingRequests {
+    requests.take()
 }

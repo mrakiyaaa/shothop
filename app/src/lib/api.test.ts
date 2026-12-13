@@ -37,6 +37,7 @@ import {
   getSettings,
   onShellAction,
   onShellError,
+  takeShellRequests,
   showInFolder,
   updateSettings,
 } from "./api";
@@ -215,6 +216,13 @@ describe("app shell wrappers", () => {
     const [, wrapped] = listen.mock.calls[0] as [string, (e: { payload: unknown }) => void];
     wrapped({ payload });
     expect(handler).toHaveBeenCalledWith(payload);
+  });
+
+  it("collects the window's pending requests", async () => {
+    const pending = { action: "pair", error: null, wifiReminder: false };
+    invoke.mockResolvedValue(pending);
+    await expect(takeShellRequests()).resolves.toEqual(pending);
+    expect(invoke).toHaveBeenCalledWith("take_shell_requests");
   });
 
   it("offers the image sizes the core accepts", () => {

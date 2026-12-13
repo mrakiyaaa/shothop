@@ -95,11 +95,16 @@ impl DeviceStatus {
 
     /// The status when adb itself fails.
     pub fn from_error(err: &AdbError) -> Self {
+        let message = match err {
+            // Trying again won't help; the message says what will.
+            AdbError::Missing => err.to_string(),
+            _ => format!("ShotHop can't reach adb ({err}). Trying again..."),
+        };
         Self {
             state: ConnectionState::Error,
             devices: Vec::new(),
             active: None,
-            message: format!("ShotHop can't reach adb ({err}). Trying again..."),
+            message,
         }
     }
 }

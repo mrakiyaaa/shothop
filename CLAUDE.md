@@ -2,7 +2,7 @@
 
 **ShotHop** is a Windows 10/11 tray app that copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi, ready for Ctrl+V. Free and open source (MIT), no accounts, no cloud, no telemetry. App identifier: `com.lakshitha.shothop`.
 
-The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_RUNBOOK.md). Read it before any phase work. Requirements: [`docs/requirements.md`](docs/requirements.md). Progress: [`docs/PROGRESS.md`](docs/PROGRESS.md). Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_RUNBOOK.md). Read it before any phase work. Requirements: [`docs/requirements.md`](docs/requirements.md). Progress: [`docs/PROGRESS.md`](docs/PROGRESS.md). Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md). Test matrix: [`docs/test-plan.md`](docs/test-plan.md).
 
 ## Monorepo layout
 
@@ -20,7 +20,8 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src-tauri/src/screenshot/` | Screenshot pipeline: `ScreenshotSource` trait (`mod.rs`), `AdbSource`, phone shell scripts and parsers (`listing.rs`), `Pipeline` (watch, baseline, copy, last-20 history), clipboard, decode, `resize.rs` (image size, previews), save, and `sim.rs` (simulated phone + clipboard for tests) |
 | `app/src-tauri/src/settings.rs` | `AppSettings` (`settings.json` in `tauri-plugin-store`), validation, `SettingsManager`, applying settings to the pipeline |
 | `app/src-tauri/src/tray.rs` | What the tray shows (`tray_view`, pure and tested) and the four status icons |
-| `app/src-tauri/src/shell.rs` | Tauri glue: tray icon + menu (`AppTray`), show/hide the window, `shell-action`/`shell-error` events, the settings store |
+| `app/src-tauri/src/window.rs` | The main window's life cycle without Tauri: `WindowRequests` keeps tray requests until a new window's page listens (`take_shell_requests`), one window created at a time, last place this session |
+| `app/src-tauri/src/shell.rs` | Tauri glue: tray icon + menu (`AppTray`), creating/showing the window, `shell-action`/`shell-error` events, the settings store |
 | `app/src-tauri/src/logging.rs` | Rotating log files (`tauri-plugin-log`, `shothop.log` in the app's log folder) and the stderr logger for dev tools |
 | `app/src-tauri/src/privacy.rs` | `Redactor`: replaces the user name, home folder, computer name and inline images in log lines and exports |
 | `app/src-tauri/src/support.rs` | Export logs: zip with the logs and `about.txt` (app, Windows, adb versions) |
@@ -30,7 +31,7 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src-tauri/src/wifi/` | Wi-Fi: `parse.rs` (mdns, pair, connect, `ip` output), `qr.rs` (QR credentials + SVG), `flows.rs` (QR pairing, pairing code, cable once, reconnect over a `WifiAdb` trait), `saved.rs` (saved phones + mode), `manager.rs` (`WifiManager`: pairing, auto-reconnect, mode switch), `app.rs` (`tauri-plugin-store` + `DeviceView` glue), `fake.rs` (fake phone network for tests) |
 | `app/src-tauri/src/bin/fake-adb.rs` | Dev-only stand-in for `adb.exe` (one simulated USB phone) used by `scripts/perf-idle.ps1`; `--features dev-cli` |
 | `app/src-tauri/src/bin/shothop-dev.rs` | Dev-only CLI, built with `--features dev-cli`: `shothop-dev watch --once --timeout 15`, `shothop-dev simulate --count 20`, `shothop-dev wifi cable`, `shothop-dev wifi drop-test --address IP:PORT` |
-| `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test), `log_export.rs` (export zip scanned for the real user name and home folder, read at run time) |
+| `app/src-tauri/tests/` | `device.rs` (real phone, ignored by default: `cargo test --test device -- --ignored`), `pipeline.rs` (simulated harness + 1,000-shot soak), `clipboard.rs` (the one real-clipboard test), `log_export.rs` (export zip scanned for the real user name and home folder, read at run time), `faults.rs` (adb crash mid-pull, adb missing, corrupt image), `clipboard_locked.rs` (another process holds the real clipboard), `unicode_paths.rs` (folders with spaces and non-English letters), `soak.rs` (10,000 shots, heap growth under 1%; ~3.5 min) |
 | `app/src-tauri/binaries/` | adb sidecar + DLLs, downloaded by `scripts/fetch-adb.ps1`, never committed |
 | `web/` | Landing page: Next.js (App Router, Cache Components) + Tailwind v4 + shadcn/ui, deployed on Vercel (Root Directory `web`; the human connects it, see [`docs/deploying-web.md`](docs/deploying-web.md)) |
 | `web/src/config/brand.ts` | Name, links, colours (from the app's theme and icon) and `siteUrl()`; the only place to change them |
@@ -80,7 +81,7 @@ The Rust build fails if `app/src-tauri/binaries/` is empty: run `pnpm fetch-adb`
 - Screenshot sources sit behind a **`ScreenshotSource` trait** so an iPhone source can be added in v2. The pipeline takes the active phone from `DeviceManager::status().active` and must never treat a failed adb call as an empty folder (phone scripts end with a marker).
 - Tests never touch the real clipboard except the single test in `tests/clipboard.rs`; use `screenshot::sim::MemoryClipboard`.
 - Command errors reach the UI as plain-English strings.
-- The app is a tray app: closing the window hides it, Quit is in the tray menu, `--minimized` starts it hidden (the start-with-Windows entry). Tray updates go through `AppTray::update`, which posts to the main thread; never call tray or menu methods from core threads directly.
+- The app is a tray app: closing the window **destroys** it (frees WebView2's ~100 MB; `create: false` in `tauri.conf.json`) and opening ShotHop creates it again; anything sent to the window must survive that (go through `WindowRequests`, or have a `get_*` command the page calls on mount). The app never quits when the window closes, Quit is in the tray menu, `--minimized` starts it hidden (the start-with-Windows entry). Tray updates go through `AppTray::update`, which posts to the main thread; never call tray or menu methods from core threads directly.
 - The webview has a strict CSP (`img-src 'self' data:`): images reach the UI as `data:` URLs from Rust, never as file paths.
 - Logs never contain screenshots, file contents, user names or local paths. Use `log::info!`/`warn!` (they go to `shothop.log`); every line also passes through `privacy::Redactor`, but don't rely on it: log error kinds, not error text. The webview has no `log:` permission.
 - Updates: the version lives in `tauri.conf.json` only (`pnpm version:set`). The updater is driven from Rust; the webview has no `updater:` permission. The banner (`UpdateBanner`) downloads only on Update now and installs only on Restart now; never restart without the user's click. Only the public key is in the repo; the private key lives in `%USERPROFILE%\.shothop-keys\` and the `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` secrets. Releases are drafts; never publish one.

@@ -83,6 +83,7 @@ impl AdbRunner for ProcessRunner {
                     stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
                     stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
                 }),
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(AdbError::Missing),
                 Ok(Err(e)) => Err(AdbError::Spawn(e.to_string())),
                 Err(_) => Err(AdbError::Timeout(timeout)),
             }
@@ -237,7 +238,7 @@ mod tests {
         let err = adb.kill_server().await.unwrap_err();
         assert_eq!(
             err.to_string(),
-            "adb exited with code Some(1): error: no devices/emulators found"
+            "adb exited with code 1: error: no devices/emulators found"
         );
     }
 
@@ -252,8 +253,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn process_runner_reports_spawn_failure() {
-        let adb = Adb::new(ProcessRunner::new("Z:/does/not/exist/adb.exe"));
+    async fn process_runner_reports_a_missing_adb() {
+        let dir = tempfile::tempdir().unwrap();
+        let adb = Adb::new(ProcessRunner::new(dir.path().join("adb.exe")));
+        let err = adb.run(&["version"]).await.unwrap_err();
+        assert!(matches!(err, AdbError::Missing), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn process_runner_reports_a_program_that_cant_start() {
+        // A folder isn't a program.
+        let dir = tempfile::tempdir().unwrap();
+        let adb = Adb::new(ProcessRunner::new(dir.path()));
         let err = adb.run(&["version"]).await.unwrap_err();
         assert!(matches!(err, AdbError::Spawn(_)), "{err:?}");
     }

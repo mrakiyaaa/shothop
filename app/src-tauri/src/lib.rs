@@ -13,6 +13,7 @@ pub mod support;
 pub mod tray;
 pub mod updater;
 pub mod wifi;
+pub mod window;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,6 +34,7 @@ use shell::{AppTray, MAIN_WINDOW, MINIMIZED_FLAG, TauriJsonStore};
 use updater::{CLOCK_TICK, FIRST_CHECK_DELAY, TauriUpdates, UPDATE_STATUS_EVENT, UpdateManager};
 use wifi::app::TauriStore;
 use wifi::{Timing, WIFI_STATUS_EVENT, WifiManager};
+use window::WindowRequests;
 
 /// How often the Wi-Fi manager checks that the Wi-Fi phone is still connected.
 const WIFI_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -66,12 +68,21 @@ pub fn run() {
             Some(vec![MINIMIZED_FLAG]),
         ))
         .on_window_event(|window, event| {
-            // Closing the window keeps ShotHop running in the tray.
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.label() == MAIN_WINDOW
-            {
-                api.prevent_close();
-                let _ = window.hide();
+            if window.label() != MAIN_WINDOW {
+                return;
+            }
+            match event {
+                // Closing the window keeps ShotHop running in the tray. The
+                // window is destroyed, not hidden, so WebView2's processes
+                // and their memory go too (see window.rs); it's created again
+                // when opened.
+                WindowEvent::CloseRequested { .. } => {
+                    if let Some(requests) = window.try_state::<Arc<WindowRequests>>() {
+                        requests.window_closed(shell::window_place(window));
+                    }
+                }
+                WindowEvent::Destroyed => shell::main_window_destroyed(window.app_handle()),
+                _ => {}
             }
         })
         .setup(|app| {
@@ -157,6 +168,7 @@ pub fn run() {
                 .on_announce(move |update| announcer.update_available(&update.version)),
             );
             app.manage(updates.clone());
+            app.manage(Arc::new(WindowRequests::new()));
             app.manage(settings);
             app.manage(notifier);
             let version_check = adb.clone();
@@ -232,6 +244,7 @@ pub fn run() {
             commands::dismiss_update,
             commands::skip_update,
             commands::open_release_notes,
+            commands::take_shell_requests,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -242,6 +255,15 @@ pub fn run() {
         }
     };
     app.run(|handle, event| {
+        // Closing the window (the last one) must not quit: ShotHop lives in
+        // the tray. Quit and updates exit with a code and aren't stopped.
+        if let RunEvent::ExitRequested {
+            code: None, api, ..
+        } = &event
+        {
+            api.prevent_exit();
+            return;
+        }
         if let RunEvent::Exit = event
             && handle.try_state::<Adb>().is_some()
         {

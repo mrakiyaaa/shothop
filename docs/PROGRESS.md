@@ -1,6 +1,6 @@
 # ShotHop build progress
 RUN: ACTIVE
-CURRENT: Phase 8
+CURRENT: Phase 9
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -14,8 +14,8 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 6 Wizard, help and safety | DONE | #6 | 2026-12-12 | Gates pass locally and in CI. First-run wizard (state machine; USB/Wi-Fi; Samsung, Huawei, other; test screenshot with paste check; `setupDone` in settings.json, hidden with `--minimized`), Help/troubleshooting, Wireless debugging reminder (banner + notification, once per session), rotating logs (`tauri-plugin-log`, scrubbed by `privacy::Redactor`), Export logs zip. Wizard pictures are placeholders. Device tests not run (no phone). |
 | 7 Packaging and release | DONE | #7 | 2026-12-12 | Gates pass locally and in CI. Version 0.1.0-beta.1 (one source: `tauri.conf.json`, `pnpm version:set`); new icon from `icons/icon.svg`. NSIS per-user installer + portable zip; updater (`tauri-plugin-updater`, Rust-driven, checks at start + daily, asks first, stops adb before installing, `requireSignedVersion`). Release run 49014402700 green; draft pre-release `v0.1.0-beta.1` holds installer, `.sig`, portable zip, `latest.json`, `SHA256SUMS.txt` (checksums verified). Silent `/S` install of the draft installer: per user, Start menu shortcut, app ran with bundled adb working (log), silent uninstall kept settings. Local updater test: prompt shown, then Install and restart updated 0.0.1 to 0.1.0-beta.1 with settings kept. Updater key pair: `%USERPROFILE%\.shothop-keys\` (outside the repo; also in secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Code signing skipped (no certificate). |
 | 7.1 Update banner | DONE | #8 | 2026-12-13 | Gates pass locally and in CI. Built on Phase 7's Rust updater: checks at start + every 6 h + Check for updates (Settings > About, tray); banner Update now (download + signature check) / What's new (notes from latest.json, Skip this version) / Later (24 h); Restart now installs; Try again + release page on errors; `[critical]` notes can't be put off; tray "Update available (X)"; one notification per version; choices in `updates.json`; pre-releases ignored. latest.json now carries the tag message + changes. `scripts/e2e-updater.ps1`: good signature verified, other-key and tampered bundles refused (local server, throwaway key, nothing installed). |
-| 8 Landing page (Next.js) | IN PROGRESS | | | |
-| 9 Hardening | TODO | | | |
+| 8 Landing page (Next.js) | DONE | #9 | 2026-12-13 | Gates pass locally and in CI (CI also builds `web/` and runs the 28 Playwright smoke tests on the runner's Chrome). `site/` removed from git. Next.js 16.5 in `web/` (Cache Components; every route static, `/` and `/changelog` ISR 1 h from one GitHub Releases API call, optional `GITHUB_TOKEN`); Home, Setup guide, Privacy, Changelog; download button picks `*_x64-setup.exe` (stable first, else beta; drafts dropped) or falls back to the Releases page (the live state today: only a draft exists). Vitest 53, Playwright 28. Lighthouse Home/Setup, mobile + desktop, light + dark: 100/100/100/100. `web` lint runs `next typegen` first (route types are generated). Not deployed: Vercel is a human step (`docs/deploying-web.md`). |
+| 9 Hardening | IN PROGRESS | | | |
 | 10 v1.0 release candidate | TODO | | | |
 
 ## Needs a human check
@@ -60,6 +60,13 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 8: after the first release is published (not a draft), check the site's download button shows its version and size and links to the installer (within an hour, or after a redeploy); today only the fallback link to GitHub Releases can show, because the only release is a draft. The latest-release path is covered by Vitest with a fake GitHub API.
 - Phase 8: replace the demo placeholder on the home page with a real recording (`web/src/components/demo-placeholder.tsx`; see `docs/deploying-web.md`).
 - Phase 8: read the landing page and setup guide on a phone and at 125%/150% Windows scaling (checked here at 1280 px light and 390 px dark, and by Lighthouse mobile/desktop).
+- Phase 9: close ShotHop's window and open it again from the tray icon, the tray menu (Open, Settings, Pair new phone, Check for updates) and by starting ShotHop again: the window should come back in about half a second at the same place, on the asked screen. Only the second-start path was checked automatically (`scripts/perf-idle.ps1`). Check also with a monitor unplugged between closing and opening (it should open centred).
+- Phase 9: with a phone attached, sleep the laptop, take a screenshot while it sleeps, wake it: ShotHop finds the phone again and copies the screenshot (see `docs/test-plan.md`, Reliability rows).
+- Phase 9: lock the phone for 5 minutes and restart it; after unlocking, take a screenshot: only the new one is copied, no old ones.
+- Phase 9: move the laptop to another Wi-Fi network (for example the phone's hotspot) and back while connected over Wi-Fi: ShotHop reconnects.
+- Phase 9: run a 100-shot session on a real phone: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 -Iterations 100 -Release`.
+- Phase 9: under a Windows account whose name has spaces or non-English letters (for example "Jörg Müller"), install ShotHop and copy a screenshot (automated tests cover the folders and adb's install path, not a real account or `adb pull` to such a path).
+- Phase 9: on Windows 10, run the main flows (install, connect, copy, tray, update banner); only Windows 11 was tested.
 
 ## Blocked
 - (none)

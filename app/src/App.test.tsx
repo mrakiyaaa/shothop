@@ -47,6 +47,7 @@ function answer(custom: Record<string, unknown>) {
     get_wifi_status: wifiStatus(),
     get_history: [],
     get_settings: settingsView(),
+    take_shell_requests: { action: null, error: null, wifiReminder: false },
     get_update_status: {
       state: "idle",
       currentVersion: "0.1.0-beta.1",
@@ -538,6 +539,36 @@ describe("App", () => {
     await screen.findByText("No phone connected");
     await waitFor(() => expect(handlers["shell-error"]).toBeDefined());
     emitShell("shell-error", "Pair your phone first.");
+    expect(screen.getByTestId("shell-error")).toHaveTextContent("Pair your phone first.");
+  });
+
+  it("opens the screen the tray asked for before the window's page loaded", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      take_shell_requests: { action: "about", error: null, wifiReminder: false },
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "About" })).toBeInTheDocument();
+    // Asked once, after listening for the tray's events.
+    const calls = invoke.mock.calls.filter(([c]) => c === "take_shell_requests");
+    expect(calls).toHaveLength(1);
+    expect(handlers["shell-action"]).toBeDefined();
+    expect(handlers["shell-error"]).toBeDefined();
+  });
+
+  it("shows a tray error and the Wi-Fi reminder asked for before the page loaded", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      take_shell_requests: {
+        action: null,
+        error: "Pair your phone first.",
+        wifiReminder: true,
+      },
+    });
+    render(<App />);
+    expect(await screen.findByTestId("wifi-reminder")).toBeInTheDocument();
     expect(screen.getByTestId("shell-error")).toHaveTextContent("Pair your phone first.");
   });
 

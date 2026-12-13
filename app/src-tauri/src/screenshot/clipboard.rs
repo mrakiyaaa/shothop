@@ -37,11 +37,38 @@ impl ClipboardSink for SystemClipboard {
             }
             match arboard::Clipboard::new().and_then(|mut c| c.set_image(data.clone())) {
                 Ok(()) => return Ok(()),
-                Err(e) => last_error = e.to_string(),
+                Err(e) => last_error = clipboard_problem(&e),
             }
         }
-        Err(format!(
-            "couldn't put the screenshot on the clipboard: {last_error}"
-        ))
+        Err(last_error)
+    }
+}
+
+/// What went wrong with the clipboard, in plain English.
+fn clipboard_problem(e: &arboard::Error) -> String {
+    match e {
+        arboard::Error::ClipboardOccupied => {
+            "the clipboard is in use by another app. ShotHop will try again.".into()
+        }
+        other => format!("couldn't put the screenshot on the clipboard ({other})"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_clipboard_is_explained() {
+        let busy = clipboard_problem(&arboard::Error::ClipboardOccupied);
+        assert_eq!(
+            busy,
+            "the clipboard is in use by another app. ShotHop will try again."
+        );
+        let other = clipboard_problem(&arboard::Error::ClipboardNotSupported);
+        assert!(
+            other.starts_with("couldn't put the screenshot on the clipboard ("),
+            "{other}"
+        );
     }
 }
