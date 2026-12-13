@@ -241,6 +241,9 @@ try {
   $results += Measure-Run 'tray only (--minimized)' 'minimized'
   Write-Host 'Summary (CPU in % of the whole machine, memory in MB, times in ms):'
   $results | Format-Table -AutoSize | Out-String -Width 220 | Write-Host
+  foreach ($r in $results) {
+    Write-Host ("{0}: window ready {1} ms after start; {2} ms after reopening" -f $r.Run, $r.OpenMs, $r.ReopenMs)
+  }
   $fail = $false
   foreach ($r in $results) {
     if ($r.OwnCpuAvg -ge 2 -or $r.OwnWsMax -ge 150) { $fail = $true }
