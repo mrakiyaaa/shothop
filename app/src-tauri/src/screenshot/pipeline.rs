@@ -539,6 +539,11 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             let gone = |p: &String| present.contains(parent(p)) && !listed.contains(p.as_str());
             base.seen.retain(|p| !gone(p));
             base.attempts.retain(|p, _| !gone(p));
+            // Give memory back after a big clear-out (a burst taken while
+            // unplugged, then deleted), so it doesn't stay at its high-water mark.
+            if base.seen.capacity() > 64 && base.seen.capacity() > base.seen.len() * 4 {
+                base.seen.shrink_to(base.seen.len() * 2);
+            }
         }
         let fresh: HashSet<&str> = folders
             .iter()
@@ -1546,6 +1551,25 @@ mod tests {
         assert_eq!(seen(&h), 2);
         h.add(&path(DCIM, "keep.png"), 2);
         assert!(h.tick("A").await.is_empty(), "an old screenshot was copied");
+    }
+
+    #[tokio::test]
+    async fn the_baseline_gives_memory_back_after_a_big_clear_out() {
+        let h = Harness::new();
+        h.tick("A").await;
+        for i in 0..300 {
+            h.add(&path(SHOTS, &format!("s{i:03}.png")), i);
+        }
+        h.add(&path(DCIM, "stays.png"), 999);
+        assert_eq!(h.tick("A").await.len(), 301);
+        let capacity = |h: &Harness| h.pipeline.state().baselines["adb:A"].seen.capacity();
+        assert!(capacity(&h) >= 301);
+        for i in 0..300 {
+            h.source.remove(&path(SHOTS, &format!("s{i:03}.png")));
+        }
+        h.add(&path(SHOTS, "last.png"), 1000);
+        h.tick("A").await;
+        assert!(capacity(&h) <= 64, "capacity stayed at {}", capacity(&h));
     }
 
     #[tokio::test]
