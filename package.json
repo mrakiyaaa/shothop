@@ -1,6 +1,6 @@
 {
   "name": "shothop",
-  "version": "0.1.0-beta.1",
+  "version": "1.0.0",
   "private": true,
   "description": "Copies every new Android screenshot to the Windows clipboard over USB or Wi-Fi",
   "license": "MIT",
