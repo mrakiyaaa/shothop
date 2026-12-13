@@ -65,6 +65,8 @@ tauri-plugin-updater = "2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+# Counts heap use in the 10,000-screenshot soak test (tests/soak.rs).
+cap = "0.1"
 
 [lints.rust]
 unsafe_code = "forbid"
