@@ -5,6 +5,7 @@
 - `README.md` (features, screenshots, install, phone setup, privacy, license), new `CHANGELOG.md`, `SECURITY.md` no longer says pre-alpha, bug form placeholder.
 - **Fix (FR-23):** a phone set up with *Use cable once* keeps listening for debugging connections until it restarts, and turning off Wireless debugging doesn't stop that. The reminder notification, the window banner and the site's setup guide now say to restart the phone.
 - **Fix (tooling):** the screen renderer had no answer for `take_shell_requests` since Phase 9, so rendered screens showed an error line. Unanswered commands now fail the render; `docs/screens/` re-rendered.
+- **Fix (tooling):** `scripts/e2e-updater.ps1` was flaky (3 of 5 runs passed): a button invoked on the first UI Automation query of a new WebView2 could lose the click. It now attaches when the window loads (5 of 5 runs passed, 15 of 15 cases). Removed its broken `-SkipBuild`.
 
 ## FRs covered
 FR-23 (fix). No new features: this is the release candidate of FR-01 to FR-23.
