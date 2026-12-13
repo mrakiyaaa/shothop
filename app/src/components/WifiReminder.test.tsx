@@ -9,6 +9,13 @@ describe("WifiReminder", () => {
     expect(screen.getByTestId("wifi-reminder")).toHaveTextContent("Developer options");
   });
 
+  it("tells cable-once users to restart the phone", () => {
+    render(<WifiReminder onDismiss={vi.fn()} onNever={vi.fn()} />);
+    const reminder = screen.getByTestId("wifi-reminder");
+    expect(reminder).toHaveTextContent("Use cable once");
+    expect(reminder).toHaveTextContent("Restart the phone");
+  });
+
   it("can be dismissed or turned off for good", () => {
     const onDismiss = vi.fn();
     const onNever = vi.fn();

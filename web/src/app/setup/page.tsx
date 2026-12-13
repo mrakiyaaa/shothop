@@ -216,7 +216,8 @@ export default function SetupPage() {
               <dt className="font-semibold">Use cable once (Android 10 and older)</dt>
               <dd className="text-muted-foreground">
                 Connect over USB first (step 3a). ShotHop switches the phone to Wi-Fi, and you can
-                unplug the cable.
+                unplug the cable. The phone keeps listening for debugging connections on the network
+                until you restart it, so restart it when you’re done.
               </dd>
             </div>
           </dl>
