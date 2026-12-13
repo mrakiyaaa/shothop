@@ -40,6 +40,15 @@ pub struct AdbOutput {
 
 /// Runs the bundled adb with `args`, killing it if it takes longer than `timeout`.
 pub async fn run(app: &AppHandle, args: &[&str], timeout: Duration) -> Result<AdbOutput, AdbError> {
+    // The shell plugin runs the sidecar from the executable's folder; say
+    // plainly when it's gone instead of passing on a spawn error.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        && !sidecar_path(&dir).is_file()
+    {
+        return Err(AdbError::Missing);
+    }
     let (mut rx, child) = app
         .shell()
         .sidecar(SIDECAR_NAME)
