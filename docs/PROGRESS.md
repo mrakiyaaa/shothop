@@ -1,6 +1,6 @@
 # ShotHop build progress
-RUN: ACTIVE
-CURRENT: Phase 10
+RUN: COMPLETE
+CURRENT: none
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -16,7 +16,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 7.1 Update banner | DONE | #8 | 2026-12-13 | Gates pass locally and in CI. Built on Phase 7's Rust updater: checks at start + every 6 h + Check for updates (Settings > About, tray); banner Update now (download + signature check) / What's new (notes from latest.json, Skip this version) / Later (24 h); Restart now installs; Try again + release page on errors; `[critical]` notes can't be put off; tray "Update available (X)"; one notification per version; choices in `updates.json`; pre-releases ignored. latest.json now carries the tag message + changes. `scripts/e2e-updater.ps1`: good signature verified, other-key and tampered bundles refused (local server, throwaway key, nothing installed). |
 | 8 Landing page (Next.js) | DONE | #9 | 2026-12-13 | Gates pass locally and in CI (CI also builds `web/` and runs the 28 Playwright smoke tests on the runner's Chrome). `site/` removed from git. Next.js 16.5 in `web/` (Cache Components; every route static, `/` and `/changelog` ISR 1 h from one GitHub Releases API call, optional `GITHUB_TOKEN`); Home, Setup guide, Privacy, Changelog; download button picks `*_x64-setup.exe` (stable first, else beta; drafts dropped) or falls back to the Releases page (the live state today: only a draft exists). Vitest 53, Playwright 28. Lighthouse Home/Setup, mobile + desktop, light + dark: 100/100/100/100. `web` lint runs `next typegen` first (route types are generated). Not deployed: Vercel is a human step (`docs/deploying-web.md`). |
 | 9 Hardening | DONE | #10 | 2026-12-13 | Gates pass locally and in CI. Memory fix: closing the window destroys it (WebView2 gone) and opening recreates it (~350 ms); idle in tray (simulated phone, release) 34.4 MB working set / 5.5 MB private / 0.06% CPU for ShotHop and all child processes (was 393 MB / 106 MB). Soak 10,000 shots with random disconnects: 0 missed, 0 duplicates, heap +0.25%. Fault injection (adb crash mid-pull, adb missing, busy clipboard, disk full, corrupt/huge image) all give clear messages and recover. Bugs fixed: busy clipboard could leave an older screenshot on the clipboard; baseline grew for ever. `docs/test-plan.md` added. No open high-severity bugs. Device tests not run (no phone). |
-| 10 v1.0 release candidate | IN PROGRESS | | | Version 1.0.0; README, CHANGELOG, screens. |
+| 10 v1.0 release candidate | DONE | #11, #12 | 2026-12-13 | Version 1.0.0. The existing v1.0.0 draft is stale: the owner rebuilds and publishes it (docs/FINAL_REPORT.md). 1.0.0 installer not install-tested; no device tests. |
 
 ## Needs a human check
 - No phone was connected at the start of the run, so all device tests (Phases 2–5, 10) are unverified on real hardware.
