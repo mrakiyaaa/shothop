@@ -5,7 +5,7 @@
 # bad signature are refused. Nothing is ever installed: the test stops at
 # "Restart to finish updating".
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1 [-Port 18765] [-SkipBuild]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1 [-Port 18765]
 #
 # Uses a throwaway key pair made for this run (no password, deleted at the
 # end), never the real updater key. The debug build gets a test-only config
@@ -15,9 +15,7 @@
 # ShotHop's store files (settings, Wi-Fi, updates) are put back as they were.
 [CmdletBinding()]
 param(
-    [int]$Port = 18765,
-    # Reuse the test build from an earlier run.
-    [switch]$SkipBuild
+    [int]$Port = 18765
 )
 
 $ErrorActionPreference = "Stop"
@@ -186,18 +184,17 @@ try {
         }
     }
     Write-Utf8 $override ($config | ConvertTo-Json -Depth 5)
-    if (-not $SkipBuild) {
-        Write-Host "Building the test app (debug, version 0.0.1)..."
-        Push-Location $app
-        try {
-            $ErrorActionPreference = "Continue"
-            & pnpm tauri build --debug --no-bundle --config $override 2>&1 | Out-Null
-            $code = $LASTEXITCODE
-            $ErrorActionPreference = "Stop"
-            if ($code -ne 0) { throw "test build failed" }
-        } finally {
-            Pop-Location
-        }
+    # Built every run: the throwaway public key is compiled in.
+    Write-Host "Building the test app (debug, version 0.0.1)..."
+    Push-Location $app
+    try {
+        $ErrorActionPreference = "Continue"
+        & pnpm tauri build --debug --no-bundle --config $override 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($code -ne 0) { throw "test build failed" }
+    } finally {
+        Pop-Location
     }
     if (-not (Test-Path $exe)) { throw "missing $exe" }
 
@@ -255,6 +252,16 @@ createServer(async (req, res) => {
         $proc = Start-Process $exe -PassThru
         $outcome = "unknown"
         try {
+            # Attach UI Automation as soon as the window is up, well before the
+            # update appears (about 10 s after start). WebView2 builds its
+            # accessibility tree on the first query, and a button invoked while
+            # it is still being built can lose the click.
+            if (-not (Wait-Log $offset "main window ready" 30)) { throw "the window didn't load" }
+            $deadline = (Get-Date).AddSeconds(15)
+            while (-not (Find-Element $proc.Id "Skip setup" $null) -and -not (Find-Element $proc.Id "Settings" $null)) {
+                if ((Get-Date) -gt $deadline) { throw "the window's controls didn't appear" }
+                Start-Sleep -Milliseconds 500
+            }
             if (-not (Wait-Log $offset "ShotHop $([regex]::Escape($testVersion)) is available" 45)) {
                 throw "the app didn't find the update"
             }

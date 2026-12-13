@@ -88,13 +88,13 @@ const saved = {
 
 const updateIdle = {
   state: "upToDate",
-  currentVersion: "0.1.0-beta.1",
+  currentVersion: "1.0.0",
   dismissed: false,
   skipped: false,
   autoCheck: true,
 };
 const updateInfo = {
-  version: "0.2.0",
+  version: "1.1.0",
   notes: "Changes:\n- Faster copies over Wi-Fi\n- Fixes a crash when the phone is unplugged",
   critical: null,
 };
@@ -118,6 +118,7 @@ const base = {
   },
   cancel_pairing: wifiIdle,
   get_update_status: updateIdle,
+  take_shell_requests: { action: null, error: null, wifiReminder: false },
 };
 
 /** A QR-like pattern (not a real code) for the pairing screenshot. */
@@ -325,6 +326,9 @@ function installFakeCore(replies) {
       }
       if (cmd === "plugin:event|unlisten") return null;
       if (cmd in replies) return structuredClone(replies[cmd]);
+      // The app shows a failed call as text, so also report it to the console,
+      // which fails the render.
+      console.error(`the screenshot scene has no answer for ${cmd}`);
       throw `the screenshot scene has no answer for ${cmd}`;
     },
     convertFileSrc: (p) => p,

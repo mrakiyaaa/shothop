@@ -66,7 +66,7 @@ pnpm workspaces (`pnpm-workspace.yaml`): packages `app` and `web`.
 | Check / set the app version (source: `tauri.conf.json`) | `pnpm version:check` / `pnpm version:set 1.2.3` |
 | Regenerate icons from `icons/icon.svg` | `pnpm --filter app icons` |
 | Render screens into `docs/screens/` | `pnpm --filter app screens` |
-| Updater integration test (local server, throwaway key, debug build; quit ShotHop first, rebuild after) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1 [-SkipBuild]` |
+| Updater integration test (local server, throwaway key, debug build; quit ShotHop first, rebuild after) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-updater.ps1` |
 | Device end-to-end test (phone attached; exits 0 with a message if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 [-Iterations 20] [-Reconnect] [-Release] [-Serial S]` |
 | Wi-Fi device test (USB phone on the PC's Wi-Fi; exits 0 if none) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-wifi.ps1 [-Iterations 3] [-ReconnectLimit 10]` |
 

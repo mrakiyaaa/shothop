@@ -15,7 +15,7 @@ pub const WIFI_REMINDER_EVENT: &str = "wifi-reminder";
 /// Title and text of the reminder notification.
 pub const REMINDER_TITLE: &str = "Turn off Wireless debugging";
 pub const REMINDER_TEXT: &str = "ShotHop has ended its Wi-Fi connection. If you're done, \
-     turn off Wireless debugging on your phone (Settings > Developer options).";
+     turn off Wireless debugging on your phone. Used the cable once? Restart the phone.";
 
 #[derive(Debug, Default)]
 struct State {
@@ -144,6 +144,15 @@ mod tests {
                 message: String::new(),
             },
         }
+    }
+
+    #[test]
+    fn the_notification_also_covers_phones_set_up_with_the_cable() {
+        // `adb tcpip` keeps the phone listening whatever Wireless debugging says.
+        assert!(REMINDER_TEXT.contains("turn off Wireless debugging"));
+        assert!(REMINDER_TEXT.contains("Restart the phone"));
+        // Windows cuts long toast bodies short.
+        assert!(REMINDER_TEXT.len() <= 160, "{}", REMINDER_TEXT.len());
     }
 
     #[test]

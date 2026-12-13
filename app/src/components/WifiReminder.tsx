@@ -26,6 +26,10 @@ export function WifiReminder({ onDismiss, onNever, busy = false }: WifiReminderP
         <strong className="font-semibold">Wireless debugging</strong> on your phone (Settings &gt;
         Developer options), so other devices on the network can't ask to pair with it.
       </p>
+      <p className="text-sm">
+        Set it up with <strong className="font-semibold">Use cable once</strong>? Restart the phone:
+        until then it keeps listening for debugging connections on the network.
+      </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={onDismiss}>
           Got it

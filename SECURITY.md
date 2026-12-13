@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-ShotHop is pre-alpha. Security fixes go into the latest release only.
+Security fixes go into the latest release only.
 
 ## Reporting a vulnerability
 
