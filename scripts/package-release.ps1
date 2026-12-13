@@ -80,7 +80,9 @@ try {
     $previous = git tag --list "v*" --merged "HEAD^" --sort=-creatordate | Select-Object -First 1
     $range = if ($previous) { "$previous..HEAD" } else { "HEAD" }
     $commits = @(git log $range --no-merges --pretty=format:"- %s (%h)")
-    $subjects = @(git log $range --no-merges --pretty=format:"- %s")
+    # Only the tag message may mark an update critical, so a commit that just
+    # mentions the marker loses its brackets.
+    $subjects = @(git log $range --no-merges --pretty=format:"- %s" | ForEach-Object { $_ -replace '\[critical\]', 'critical' })
     # Empty for a lightweight tag or no tag (a local build).
     $tagMessage = (git tag --list $tag --format="%(contents:body)") -join "`n"
     $tagSubject = (git tag --list $tag --format="%(contents:subject)") -join " "

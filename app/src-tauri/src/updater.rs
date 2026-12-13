@@ -43,7 +43,8 @@ pub const RELEASES_URL: &str = "https://github.com/mrakiyaaa/shothop/releases/ta
 pub const UPDATES_FILE: &str = "updates.json";
 /// Key of that state in [`UPDATES_FILE`].
 pub const UPDATES_KEY: &str = "state";
-/// Release notes containing this (any case) mark a critical update.
+/// A line of the release notes starting with this (any case) marks a critical
+/// update.
 pub const CRITICAL_MARKER: &str = "[critical]";
 /// Shown when a critical update's notes give no reason.
 pub const CRITICAL_FALLBACK: &str = "This update fixes an important problem.";
@@ -79,7 +80,13 @@ pub fn critical_reason(notes: &str) -> Option<String> {
     let lines: Vec<&str> = notes.lines().collect();
     let at = lines
         .iter()
-        .position(|l| l.to_lowercase().contains(CRITICAL_MARKER))?;
+        // At the start of a line, after any heading, list or quote signs: the
+        // notes also list commit subjects, which may only mention the marker.
+        .position(|l| {
+            l.trim_start_matches(['#', '-', '*', '>', ' ', '\t'])
+                .to_lowercase()
+                .starts_with(CRITICAL_MARKER)
+        })?;
     let clean = |line: &str| -> String {
         let lower = line.to_lowercase();
         let mut text = line.to_owned();
@@ -1255,6 +1262,20 @@ mod tests {
         assert!(!h.m.later().dismissed, "Later does nothing");
         assert!(!h.m.skip().dismissed, "Skip does nothing");
         assert_eq!(h.m.status().waiting_version(), Some("0.2.0"));
+    }
+
+    #[test]
+    fn a_change_that_only_mentions_the_marker_isnt_critical() {
+        // latest.json's notes list the commit subjects. This one made the
+        // first 1.0.0 draft a critical update.
+        let notes = "First stable release.\n\nChanges:\n\
+            - feat(release): release notes in latest.json, [critical] from the tag message\n\
+            - docs: how to mark a release [critical]";
+        assert_eq!(critical_reason(notes), None);
+        assert_eq!(
+            critical_reason("Mentions [critical] first.\n**[critical]** Stops a crash").as_deref(),
+            Some("Stops a crash")
+        );
     }
 
     #[test]

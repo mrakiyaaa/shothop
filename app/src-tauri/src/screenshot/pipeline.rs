@@ -537,12 +537,15 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
         if !present.is_empty() {
             let listed: HashSet<&str> = paths.iter().map(String::as_str).collect();
             let gone = |p: &String| present.contains(parent(p)) && !listed.contains(p.as_str());
+            let before = base.seen.len();
             base.seen.retain(|p| !gone(p));
             base.attempts.retain(|p, _| !gone(p));
-            // Give memory back after a big clear-out (a burst taken while
-            // unplugged, then deleted), so it doesn't stay at its high-water mark.
-            if base.seen.capacity() > 64 && base.seen.capacity() > base.seen.len() * 4 {
-                base.seen.shrink_to(base.seen.len() * 2);
+            // Rebuild the set after a removal, so its size follows what it
+            // holds. A table that only loses entries stays at its high-water
+            // mark, and how much of it can be reused depends on random
+            // hashing, so memory varied from run to run by a doubling.
+            if base.seen.len() < before {
+                base.seen = std::mem::take(&mut base.seen).into_iter().collect();
             }
         }
         let fresh: HashSet<&str> = folders
@@ -1570,6 +1573,28 @@ mod tests {
         h.add(&path(SHOTS, "last.png"), 1000);
         h.tick("A").await;
         assert!(capacity(&h) <= 64, "capacity stayed at {}", capacity(&h));
+    }
+
+    #[tokio::test]
+    async fn the_baseline_size_follows_what_it_holds_after_a_deletion() {
+        // A table that only loses entries keeps its size, and how much of it
+        // is reusable depends on random hashing: the soak's heap check failed
+        // now and then by one table doubling.
+        let h = Harness::new();
+        h.tick("A").await;
+        for i in 0..200 {
+            h.add(&path(SHOTS, &format!("s{i:03}.png")), i);
+        }
+        assert_eq!(h.tick("A").await.len(), 200);
+        for i in 0..100 {
+            h.source.remove(&path(SHOTS, &format!("s{i:03}.png")));
+        }
+        h.tick("A").await;
+        let fresh: std::collections::HashSet<u32> = (0..100).collect();
+        let state = h.pipeline.state();
+        let seen = &state.baselines["adb:A"].seen;
+        assert_eq!(seen.len(), 100);
+        assert_eq!(seen.capacity(), fresh.capacity());
     }
 
     #[tokio::test]
