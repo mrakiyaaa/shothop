@@ -1,23 +1,10 @@
-# ShotHop v1.0 release candidate: final report
+# ShotHop v1.0 release: final report
 
 Date: 2026-12-13. Version 1.0.0 on `master`. All phases (1 to 7, 7.1, 8, 9, 10) are merged.
 
-## Read this before releasing
+## Published release
 
-**Do not publish the `v1.0.0` draft that exists now.** It was built before the last two fixes. Its `latest.json` notes mention the critical-update marker, so the app would treat 1.0.0 as an update that can't be postponed. PR #12 fixes this on `master`. Rebuild the draft (PowerShell, repo root):
-
-```powershell
-gh release delete v1.0.0 --yes
-git push origin :refs/tags/v1.0.0
-git tag -d v1.0.0
-git switch master; git pull --ff-only origin master
-git tag -a v1.0.0 -m "ShotHop 1.0.0"
-git push origin v1.0.0
-gh run watch
-gh release view v1.0.0
-```
-
-The rebuilt draft should hold `ShotHop_1.0.0_x64-setup.exe`, its `.sig`, `ShotHop_1.0.0_x64-portable.zip`, `latest.json` and `SHA256SUMS.txt`. Check that no line in the `notes` of `latest.json` starts with `[critical]`.
+Version 1.0.0 was published as the latest stable release on 2026-12-13. Its versioned installer, updater signature, portable zip and `latest.json` remain unchanged. Stable-name installer and portable copies are also attached for the landing-page download routes, and `SHA256SUMS.txt` includes their hashes. Do not delete or recreate this release for the landing-page download change.
 
 ## What was not verified
 

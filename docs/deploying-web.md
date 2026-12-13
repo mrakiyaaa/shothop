@@ -47,7 +47,7 @@ The site has no analytics, tracking or cookies. Don't turn on Vercel Web Analyti
 
 - Pages are built as static HTML. The home page and the changelog read the release list from the GitHub API at build time and refresh it in the background at most once an hour (Incremental Static Regeneration, via `"use cache"` and `cacheLife("hours")` in `web/src/lib/github.ts`). If the API fails, the fallback is retried after a minute.
 - Publishing a release on GitHub therefore shows up on the site within about an hour, without a redeploy. To show it at once, click **Redeploy** on the latest production deployment.
-- The download button offers the newest published stable release's `ShotHop_<version>_x64-setup.exe`; if only pre-releases are published it offers the newest one, marked "(beta)". Drafts are never offered. With nothing published (as now), it links to the GitHub Releases page.
+- The download button always points to `/download`, which redirects straight to the stable release's `ShotHop_x64-setup.exe` asset. `/download/portable` does the same for `ShotHop_x64-portable.zip`. Version and installer size are shown from GitHub Releases metadata when available; the links remain usable if that API lookup fails. Both stable-name assets are packaged and checksummed by the release workflow.
 
 ## Checking a build locally
 

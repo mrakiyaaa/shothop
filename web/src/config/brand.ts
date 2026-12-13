@@ -19,6 +19,12 @@ export const brand = {
     issuesUrl: "https://github.com/mrakiyaaa/shothop/issues",
     licenseUrl: "https://github.com/mrakiyaaa/shothop/blob/master/LICENSE",
   },
+  downloads: {
+    installerPath: "/download",
+    portablePath: "/download/portable",
+    installerAsset: "ShotHop_x64-setup.exe",
+    portableAsset: "ShotHop_x64-portable.zip",
+  },
   colors: {
     // App icon gradient.
     iconFrom: "#4C6EF5",
@@ -34,6 +40,10 @@ export const brand = {
     backgroundDark: "#0A0A0A",
   },
 } as const;
+
+export function stableReleaseAssetUrl(assetName: string): string {
+  return `https://github.com/${brand.repo.owner}/${brand.repo.name}/releases/latest/download/${assetName}`;
+}
 
 /** The site's public address, for canonical links, the sitemap and Open Graph. */
 export function siteUrl(): URL {
