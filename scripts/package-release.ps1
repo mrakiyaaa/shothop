@@ -71,6 +71,11 @@ To remove it, quit ShotHop from the tray and delete the folder.
     Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# 2a. Stable names power the landing-page download routes without changing
+# the versioned updater URL or its signature.
+Copy-Item (Join-Path $out $setupName) (Join-Path $out "ShotHop_x64-setup.exe")
+Copy-Item (Join-Path $out $portableName) (Join-Path $out "ShotHop_x64-portable.zip")
+
 # 3. The changes since the previous tag, and the tag's own message (if it says
 #    more than "ShotHop <version>"). A message containing [critical] makes the
 #    update critical in the app: its banner can't be put off (docs/releasing.md).
@@ -132,6 +137,7 @@ $($intro)Copies every new Android screenshot to the Windows clipboard over USB o
 ### Downloads
 - **$setupName**: installer for the current user (no admin rights needed). Recommended; updates itself.
 - **$portableName**: portable copy, no installation. Unzip and run ShotHop.exe.
+- **ShotHop_x64-setup.exe** and **ShotHop_x64-portable.zip**: stable links to the latest published release.
 - **latest.json** and **.sig**: used by ShotHop's built-in updater.
 
 $signingNote

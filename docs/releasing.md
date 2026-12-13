@@ -9,8 +9,10 @@ A release is a version tag on `master`. `.github/workflows/release.yml` builds i
 | `ShotHop_<version>_x64-setup.exe` | NSIS installer, per user (no admin), Start menu shortcut. Keeps settings on uninstall unless the user ticks "Delete the application data" |
 | `ShotHop_<version>_x64-setup.exe.sig` | Updater signature of the installer (minisign, from the updater key) |
 | `ShotHop_<version>_x64-portable.zip` | `ShotHop.exe`, `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `LICENSE.txt`, `README.txt`. Doesn't update itself |
+| `ShotHop_x64-setup.exe` | Copy of the versioned installer, served as the stable landing-page download |
+| `ShotHop_x64-portable.zip` | Copy of the versioned portable zip, served as the stable portable download |
 | `latest.json` | What the built-in updater reads: version, installer URL and signature |
-| `SHA256SUMS.txt` | SHA-256 of every file above |
+| `SHA256SUMS.txt` | SHA-256 of every file above, including the stable-name copies |
 
 The notes list the commits since the previous `v*` tag and repeat the checksums. `scripts/package-release.ps1` makes all of this from a finished `tauri build`, so you can run it locally too.
 
@@ -77,7 +79,7 @@ To add code signing later: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("c
    ```
    The workflow fails at once if the tag doesn't match the app version.
 7. Watch it: `gh run watch` (pick the Release run). It takes about 10-20 minutes.
-8. Check the draft: `gh release view v1.2.3`. All five files must be there (installer, `.sig`, portable zip, `latest.json`, `SHA256SUMS.txt`), plus the notes. Download the installer and check its hash against `SHA256SUMS.txt`.
+8. Check the draft: `gh release view v1.2.3`. The versioned installer and `.sig`, portable zip, both stable-name copies, `latest.json`, and `SHA256SUMS.txt` must be there, plus the notes. Download the installer and check its hash against `SHA256SUMS.txt`.
 9. **Install test** on a Windows PC:
    - `ShotHop_1.2.3_x64-setup.exe /S` installs silently to `%LOCALAPPDATA%\ShotHop`, with a Start menu shortcut.
    - Start ShotHop. `%LOCALAPPDATA%\com.lakshitha.shothop\logs\shothop.log` shows `ShotHop 1.2.3 started` and `bundled adb ... works`.

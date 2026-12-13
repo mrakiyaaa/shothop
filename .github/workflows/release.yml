@@ -1,8 +1,8 @@
 name: Release
 
 # Builds ShotHop for a version tag and leaves a DRAFT GitHub Release with the
-# installer, the portable zip, latest.json (for the updater), SHA-256
-# checksums and notes made from the commits. A person publishes it.
+# installer, the portable zip, stable-name download copies, latest.json (for
+# the updater), SHA-256 checksums and notes made from the commits. A person publishes it.
 on:
   push:
     tags: ["v*"]
@@ -103,6 +103,15 @@ jobs:
           if ($env:SHOTHOP_SIGNED) { $signed += "-Signed" }
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1 -OutDir release -Repo "${{ github.repository }}" @signed
           if ($LASTEXITCODE -ne 0) { throw "packaging failed" }
+
+      - name: Verify stable download assets
+        shell: pwsh
+        run: |
+          $names = @("ShotHop_x64-setup.exe", "ShotHop_x64-portable.zip")
+          foreach ($name in $names) {
+            if (-not (Test-Path (Join-Path "release" $name))) { throw "Missing stable download asset: $name" }
+            if (-not (Select-String -Path "release/SHA256SUMS.txt" -SimpleMatch $name -Quiet)) { throw "Missing checksum for stable download asset: $name" }
+          }
 
       - name: Create the draft release
         shell: pwsh

@@ -56,7 +56,7 @@ for (const path of pages) {
   });
 }
 
-test("the download button links to the installer or to GitHub Releases", async ({
+test("the download button redirects directly to the latest installer", async ({
   page,
   request,
 }) => {
@@ -65,20 +65,50 @@ test("the download button links to the installer or to GitHub Releases", async (
   await expect(button).toBeVisible();
   const href = (await button.getAttribute("href")) ?? "";
   const kind = await button.getAttribute("data-testid");
+  expect(href).toBe("/download");
   if (kind === "download-latest") {
-    expect(href).toMatch(
-      /^https:\/\/github\.com\/mrakiyaaa\/shothop\/releases\/download\/[^/]+\/ShotHop_[^/]+_x64-setup\.exe$/,
-    );
     await expect(
       page.getByText(/^Version \S+.* · .+ MB · Windows 10 and 11$/).first(),
     ).toBeVisible();
   } else {
     expect(kind).toBe("download-fallback");
-    expect(href).toBe(RELEASES_PAGE);
+    await expect(page.getByText("Windows 10 and 11").first()).toBeVisible();
   }
-  // The link really works (GitHub answers, following redirects to the file).
-  const res = await request.fetch(href, { method: kind === "download-latest" ? "HEAD" : "GET" });
-  expect(res.status(), href).toBe(200);
+  await expect(page.getByRole("link", { name: "Portable zip" }).first()).toHaveAttribute(
+    "href",
+    "/download/portable",
+  );
+  await expect(page.getByRole("link", { name: "All releases" }).first()).toHaveAttribute(
+    "href",
+    RELEASES_PAGE,
+  );
+  const res = await request.fetch(new URL(href, page.url()).toString(), {
+    method: "HEAD",
+    maxRedirects: 0,
+  });
+  expect(res.status()).toBe(302);
+  expect(res.headers()["location"]).toMatch(
+    /^https:\/\/github\.com\/mrakiyaaa\/shothop\/releases\/latest\/download\/ShotHop_x64-setup\.exe$/,
+  );
+  const asset = await request.fetch(res.headers()["location"], { method: "HEAD" });
+  expect(asset.status()).toBe(200);
+});
+
+test("portable zip download redirects directly to the stable GitHub asset", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const res = await request.fetch(new URL("/download/portable", page.url()).toString(), {
+    method: "HEAD",
+    maxRedirects: 0,
+  });
+  expect(res.status()).toBe(302);
+  expect(res.headers()["location"]).toMatch(
+    /^https:\/\/github\.com\/mrakiyaaa\/shothop\/releases\/latest\/download\/ShotHop_x64-portable\.zip$/,
+  );
+  const asset = await request.fetch(res.headers()["location"], { method: "HEAD" });
+  expect(asset.status()).toBe(200);
 });
 
 test("the setup guide covers Samsung, Huawei and other phones over USB and Wi-Fi", async ({

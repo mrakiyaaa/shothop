@@ -13,23 +13,20 @@ async function renderWith(respond: () => Response) {
 }
 
 describe("DownloadButton", () => {
-  it("links to the latest installer with its version and size", async () => {
+  it("links to the direct download route and shows the latest version and size", async () => {
     await renderWith(() =>
       json([apiRelease("1.3.0-beta.1", { prerelease: true }), apiRelease("1.2.0")]),
     );
     const link = screen.getByRole("link", { name: /download for windows/i });
-    expect(link).toHaveAttribute(
-      "href",
-      "https://github.com/mrakiyaaa/shothop/releases/download/v1.2.0/ShotHop_1.2.0_x64-setup.exe",
-    );
+    expect(link).toHaveAttribute("href", "/download");
     expect(link).toHaveAccessibleDescription("Version 1.2.0 · 6.7 MB · Windows 10 and 11");
     expect(screen.getByRole("link", { name: "Portable zip (8.7 MB)" })).toHaveAttribute(
       "href",
-      "https://github.com/mrakiyaaa/shothop/releases/download/v1.2.0/ShotHop_1.2.0_x64-portable.zip",
+      "/download/portable",
     );
-    expect(screen.getByRole("link", { name: /release notes/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /all releases/i })).toHaveAttribute(
       "href",
-      "https://github.com/mrakiyaaa/shothop/releases/tag/v1.2.0",
+      RELEASES_PAGE,
     );
   });
 
@@ -38,37 +35,48 @@ describe("DownloadButton", () => {
     expect(screen.getByText(/Version 0\.1\.0-beta\.1 \(beta\)/)).toBeInTheDocument();
   });
 
-  it("leaves out the portable link when the release has no zip", async () => {
+  it("keeps the portable link available when API metadata has no zip", async () => {
     const release = apiRelease("1.0.0");
     release.assets = release.assets.filter(
       (a) => !String((a as { name: string }).name).endsWith(".zip"),
     );
     await renderWith(() => json([release]));
-    expect(screen.queryByRole("link", { name: /portable/i })).toBeNull();
+    expect(screen.getByRole("link", { name: "Portable zip" })).toHaveAttribute(
+      "href",
+      "/download/portable",
+    );
   });
 
-  it("falls back to the Releases page when nothing is published", async () => {
+  it("keeps the direct download and secondary links when nothing is published", async () => {
     const { container } = await renderWith(() => json([]));
     const link = screen.getByRole("link", { name: /download for windows/i });
-    expect(link).toHaveAttribute("href", RELEASES_PAGE);
-    expect(within(container).getByText(/latest version from GitHub Releases/)).toBeInTheDocument();
+    expect(link).toHaveAttribute("href", "/download");
+    expect(within(container).getByRole("link", { name: "Portable zip" })).toHaveAttribute(
+      "href",
+      "/download/portable",
+    );
+    expect(within(container).getByRole("link", { name: /all releases/i })).toHaveAttribute(
+      "href",
+      RELEASES_PAGE,
+    );
     expect(screen.queryByText(/Version/)).toBeNull();
   });
 
-  it("falls back to the Releases page when only drafts exist", async () => {
+  it("keeps the direct download when only drafts exist", async () => {
     await renderWith(() => json([apiRelease("0.1.0-beta.1", { draft: true, prerelease: true })]));
     expect(screen.getByRole("link", { name: /download for windows/i })).toHaveAttribute(
       "href",
-      RELEASES_PAGE,
+      "/download",
     );
   });
 
-  it("falls back to the Releases page when the API fails", async () => {
+  it("keeps the direct download without version details when the API fails", async () => {
     await renderWith(() => json({ message: "API rate limit exceeded" }, 403));
     expect(screen.getByRole("link", { name: /download for windows/i })).toHaveAttribute(
       "href",
-      RELEASES_PAGE,
+      "/download",
     );
+    expect(screen.queryByText(/Version/)).toBeNull();
   });
 
   it("gives each button on a page its own description id", () => {
