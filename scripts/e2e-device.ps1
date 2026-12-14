@@ -69,19 +69,26 @@ function Invoke-Adb {
   [pscustomobject]@{ Code = $proc.ExitCode; Out = $outTask.Result; Err = $errTask.Result }
 }
 
+function Invoke-Sta([string]$Script) {
+  <# Runs $Script in a new STA PowerShell (the Windows Forms clipboard needs
+     one). Passed encoded: Windows PowerShell strips quotes inside a plain
+     -Command argument. #>
+  $Script = "`$ProgressPreference = 'SilentlyContinue'; " + $Script
+  $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($Script))
+  & powershell -NoProfile -STA -EncodedCommand $encoded
+}
+
 function Get-ClipboardImageSize {
-  <# Width x height of the image on the clipboard, or 'none'. Runs in an STA
-     process, which the Windows Forms clipboard needs. #>
-  $script = 'Add-Type -AssemblyName System.Windows.Forms; ' +
+  <# Width x height of the image on the clipboard, or 'none'. #>
+  $result = Invoke-Sta ('Add-Type -AssemblyName System.Windows.Forms; ' +
     'if ([System.Windows.Forms.Clipboard]::ContainsImage()) { ' +
     '$i = [System.Windows.Forms.Clipboard]::GetImage(); "{0}x{1}" -f $i.Width, $i.Height; $i.Dispose() } ' +
-    'else { "none" }'
-  $result = & powershell -NoProfile -STA -Command $script
+    'else { "none" }')
   ($result | Select-Object -Last 1).Trim()
 }
 
 function Clear-ClipboardImage {
-  & powershell -NoProfile -STA -Command 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::Clear()' | Out-Null
+  Invoke-Sta 'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::Clear()' | Out-Null
 }
 
 function Get-PngSize([string]$Path) {
