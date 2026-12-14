@@ -168,6 +168,20 @@ pub enum PipelineEvent {
     Status(PipelineStatus),
 }
 
+/// Why [`Pipeline::deliver`] didn't copy a pushed screenshot.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DeliverError {
+    /// Copying is paused; the screenshot was dropped.
+    #[error("ShotHop is paused. Resume copying from the tray or the window.")]
+    Paused,
+    /// ShotHop is quitting.
+    #[error("ShotHop is closing.")]
+    Stopped,
+    /// Decoding, the clipboard or reading the file failed.
+    #[error("{0}")]
+    Failed(String),
+}
+
 /// What the pipeline knows about one phone. Kept while the phone is away, so
 /// screenshots taken while it was disconnected are copied when it's back.
 #[derive(Debug, Default)]
@@ -466,30 +480,17 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
                 self.mark_seen(key, &info.path);
                 continue;
             }
-            match self.copy_one(device, &info, detected_at).await {
+            let copy = self.copy_one(
+                &self.source,
+                serial,
+                device.display_name(),
+                &info,
+                detected_at,
+            );
+            match copy.await {
                 Ok((item, save_error)) => {
-                    let done = item.copied.clone();
-                    self.push_history(item);
                     self.mark_seen(key, &info.path);
-                    let clear_file_error = {
-                        let mut state = self.state();
-                        let clear = state.error_kind == Some(ErrorKind::File);
-                        if clear {
-                            state.error_kind = None;
-                        }
-                        clear
-                    };
-                    self.update_status(|s| {
-                        s.last_copied = Some(done.clone());
-                        if clear_file_error {
-                            s.last_error = None;
-                        }
-                    });
-                    self.emit(PipelineEvent::Copied(done.clone()));
-                    if let Some(message) = save_error {
-                        self.report(ErrorKind::File, Some(&done.file), message);
-                    }
-                    copied.push(done);
+                    copied.push(self.record_copied(item, save_error));
                 }
                 Err(e) => {
                     let name = file_name(&info.path);
@@ -617,9 +618,11 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
     /// Pulls one screenshot to a temporary folder, puts it on the clipboard
     /// (shrunk if the user asked), saves a copy and keeps it in the history
     /// folder. The temporary folder is always removed.
-    async fn copy_one(
+    async fn copy_one<T: ScreenshotSource>(
         &self,
-        device: &Device,
+        source: &T,
+        serial: &str,
+        device_name: &str,
         info: &FileInfo,
         detected_at: Instant,
     ) -> Result<(HistoryItem, Option<String>), CopyError> {
@@ -635,8 +638,8 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             .tempdir_in(temp_root)
             .map_err(|e| local_error(format!("Couldn't make a temporary folder: {e}")))?;
         let local = tmp.path().join(sanitize_file_name(&name));
-        self.source
-            .pull(&device.serial, &info.path, &local)
+        source
+            .pull(serial, &info.path, &local)
             .await
             .map_err(|e| CopyError {
                 message: format!("Couldn't copy {name} from the phone: {e}"),
@@ -680,8 +683,8 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             file: name,
             local_path,
             time: now_ms(),
-            device: device.display_name().to_owned(),
-            serial: device.serial.clone(),
+            device: device_name.to_owned(),
+            serial: serial.to_owned(),
             width,
             height,
             latency_ms,
@@ -693,6 +696,72 @@ impl<S: ScreenshotSource, C: ClipboardSink> Pipeline<S, C> {
             preview: done.preview,
         };
         Ok((item, save_error))
+    }
+
+    /// Records a screenshot that reached the clipboard: history, status,
+    /// the `Copied` event, and a failed save as a file error.
+    fn record_copied(&self, item: HistoryItem, save_error: Option<String>) -> ScreenshotCopied {
+        let done = item.copied.clone();
+        self.push_history(item);
+        let clear_file_error = {
+            let mut state = self.state();
+            let clear = state.error_kind == Some(ErrorKind::File);
+            if clear {
+                state.error_kind = None;
+            }
+            clear
+        };
+        self.update_status(|s| {
+            s.last_copied = Some(done.clone());
+            if clear_file_error {
+                s.last_error = None;
+            }
+        });
+        self.emit(PipelineEvent::Copied(done.clone()));
+        if let Some(message) = save_error {
+            self.report(ErrorKind::File, Some(&done.file), message);
+        }
+        done
+    }
+
+    /// Copies one screenshot that a phone pushed (an iPhone sending it over
+    /// Wi-Fi), instead of one found by watching folders. `source` holds the
+    /// file at `path` for `device`; `device_name` is what the window shows.
+    /// Waits for a copy in progress, so Android and iPhone screenshots reach
+    /// the clipboard one at a time. Nothing is retried: the phone is told
+    /// what went wrong and can send it again.
+    pub async fn deliver<T: ScreenshotSource>(
+        &self,
+        source: &T,
+        device: &str,
+        device_name: &str,
+        path: &str,
+        received_at: Instant,
+    ) -> Result<ScreenshotCopied, DeliverError> {
+        let _tick = self.tick_lock.lock().await;
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(DeliverError::Stopped);
+        }
+        if self.is_paused() {
+            return Err(DeliverError::Paused);
+        }
+        let info = source
+            .stat(device, &[path.to_owned()])
+            .await
+            .map_err(|e| DeliverError::Failed(format!("Couldn't read the screenshot: {e}")))?
+            .into_iter()
+            .find(|i| i.path == path)
+            .ok_or_else(|| DeliverError::Failed("The screenshot was empty.".to_owned()))?;
+        match self
+            .copy_one(source, device, device_name, &info, received_at)
+            .await
+        {
+            Ok((item, save_error)) => Ok(self.record_copied(item, save_error)),
+            Err(e) => {
+                self.report(ErrorKind::File, Some(file_name(path)), e.message.clone());
+                Err(DeliverError::Failed(e.message))
+            }
+        }
     }
 
     fn next_id(&self) -> u64 {
@@ -1950,6 +2019,81 @@ mod tests {
         h.pipeline.copy_again(copied.id).await.unwrap();
         let image = &h.clipboard.images()[1];
         assert_eq!((image.width, image.height), (810, 1800));
+    }
+
+    #[tokio::test]
+    async fn a_pushed_screenshot_is_copied_like_a_watched_one() {
+        let h = Harness::new();
+        let pushed = SimulatedSource::new();
+        pushed.add("/iphone/inbox/1/iPhone_1.png", tagged_png(4, 3, 42));
+        let copied = h
+            .pipeline
+            .deliver(
+                &pushed,
+                "iphone",
+                "Test iPhone",
+                "/iphone/inbox/1/iPhone_1.png",
+                Instant::now(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(copied.device, "Test iPhone");
+        assert_eq!(copied.file, "iPhone_1.png");
+        assert_eq!(h.clipboard_tags(), [tag_pixel(42)]);
+        assert_eq!(h.pipeline.history()[0].id, copied.id);
+        assert_eq!(h.pipeline.status().last_copied, Some(copied.clone()));
+        assert!(copied.local_path.is_some());
+        assert!(h.temp_is_empty());
+        // The Android phone's baseline isn't touched.
+        h.add(&path(SHOTS, "old.png"), 1);
+        assert!(h.tick("usb-1").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pushed_screenshot_is_dropped_while_paused_or_stopped() {
+        let h = Harness::new();
+        let pushed = SimulatedSource::new();
+        pushed.add("/i/a.png", tagged_png(4, 3, 1));
+        h.pipeline.set_paused(true);
+        let r = h
+            .pipeline
+            .deliver(&pushed, "iphone", "iPhone", "/i/a.png", Instant::now())
+            .await;
+        assert_eq!(r.unwrap_err(), DeliverError::Paused);
+        h.pipeline.set_paused(false);
+        h.pipeline.stop().await;
+        let r = h
+            .pipeline
+            .deliver(&pushed, "iphone", "iPhone", "/i/a.png", Instant::now())
+            .await;
+        assert_eq!(r.unwrap_err(), DeliverError::Stopped);
+        assert!(h.clipboard.images().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_pushed_screenshot_that_fails_is_reported_once() {
+        let h = Harness::new();
+        let pushed = SimulatedSource::new();
+        pushed.add("/i/bad.png", b"not an image".to_vec());
+        let r = h
+            .pipeline
+            .deliver(&pushed, "iphone", "iPhone", "/i/bad.png", Instant::now())
+            .await;
+        assert!(matches!(r, Err(DeliverError::Failed(_))));
+        assert_eq!(h.errors().len(), 1);
+        // A missing file is an error, not a panic.
+        let r = h
+            .pipeline
+            .deliver(
+                &pushed,
+                "iphone",
+                "iPhone",
+                "/i/missing.png",
+                Instant::now(),
+            )
+            .await;
+        assert!(matches!(r, Err(DeliverError::Failed(_))));
+        assert!(h.temp_is_empty());
     }
 
     #[test]
