@@ -39,8 +39,12 @@ for (const path of pages) {
     for (const href of internal) {
       const [target, hash] = href.split("#");
       if (target) {
-        const res = await request.get(target);
-        expect(res.status(), href).toBe(200);
+        // Don't follow redirects: /download and /download/portable point at multi-MB release
+        // assets (checked with HEAD in their own tests), and downloading them hit the timeout.
+        const res = await request.get(target, { maxRedirects: 0 });
+        const redirect = res.status() >= 300 && res.status() < 400;
+        expect(redirect ? 200 : res.status(), href).toBe(200);
+        if (redirect) expect(res.headers()["location"], href).toMatch(/^https:\/\//);
       }
       if (hash) {
         // Fragment links must point at an element on the target page.
