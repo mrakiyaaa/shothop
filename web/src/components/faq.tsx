@@ -10,7 +10,7 @@ const questions: { q: string; a: ReactNode }[] = [
   },
   {
     q: "Which phones and PCs does it work with?",
-    a: "Android phones on Android 8 or later over USB, and Android 11 or later over Wi-Fi, including Samsung, Huawei (EMUI and HarmonyOS 2 to 4), Pixel and other brands. The PC needs Windows 10 or 11. iPhone, macOS and Linux aren't supported yet.",
+    a: "Android phones on Android 8 or later over USB, and Android 11 or later over Wi-Fi, including Samsung, Huawei (EMUI and HarmonyOS 2 to 4), Pixel and other brands. From ShotHop 1.1, iPhones can send screenshots too, through a free Shortcut over your Wi-Fi. The PC needs Windows 10 or 11; macOS and Linux aren't supported yet.",
   },
   {
     q: "Do I need to install anything on my phone?",

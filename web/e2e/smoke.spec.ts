@@ -120,6 +120,25 @@ test("the setup guide covers Samsung, Huawei and other phones over USB and Wi-Fi
   }
 });
 
+test("the iPhone section renders in the setup guide and the features list", async ({ page }) => {
+  await page.goto("/setup");
+  const section = page.locator("section#iphone");
+  await expect(section.getByRole("heading", { name: /iPhone/ })).toBeVisible();
+  await expect(section.getByText("New in 1.1")).toBeVisible();
+  await expect(section.getByText(/Back Tap > Double Tap/)).toBeVisible();
+  await expect(section.getByRole("link", { name: "Send to ShotHop recipe" })).toHaveAttribute(
+    "href",
+    "https://github.com/mrakiyaaa/shothop/blob/master/docs/iphone-shortcut.md",
+  );
+  await page.getByRole("link", { name: "iPhone (new in 1.1)" }).click();
+  await expect(page).toHaveURL(/#iphone$/);
+
+  await page.goto("/");
+  const card = page.getByRole("heading", { name: /iPhone too/ });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("New in 1.1");
+});
+
 test("the FAQ opens with the keyboard", async ({ page }) => {
   await page.goto("/");
   const summary = page.locator("summary").first();
