@@ -68,6 +68,8 @@ const settings = {
     wifiReminder: true,
     setupDone: true,
     checkUpdates: true,
+    iphoneReceiver: true,
+    iphonePort: 47800,
   },
   defaultSaveFolder: "C:\\Users\\You\\Pictures\\ShotHop",
 };
@@ -119,6 +121,26 @@ const base = {
   cancel_pairing: wifiIdle,
   get_update_status: updateIdle,
   take_shell_requests: { action: null, error: null, wifiReminder: false },
+  get_iphone_status: {
+    state: "listening",
+    port: 47800,
+    requestedPort: 47800,
+    message: "Waiting for your iPhone on port 47800.",
+    lastReceived: null,
+    lastContact: null,
+  },
+  get_iphone_pairing: {
+    // A made-up token: the QR below is a placeholder, not this payload.
+    payload:
+      '{"v":1,"name":"DESKTOP-1","h":"desktop-1.local","ip":["192.168.1.20"],"p":47800,"t":"x"}',
+    qrSvg: qrPlaceholder(),
+    pcName: "DESKTOP-1",
+    host: "desktop-1.local",
+    addresses: ["192.168.1.20"],
+    port: 47800,
+  },
+  qr_code_svg: qrPlaceholder(),
+  open_iphone_guide: null,
 };
 
 /** A QR-like pattern (not a real code) for the pairing screenshot. */
@@ -265,10 +287,26 @@ const scenes = [
   },
   { name: "main-wifi-reminder", events: [["wifi-reminder", null]], replies: {} },
   { name: "help", clicks: ["Help", { text: "Stuck on" }], replies: {} },
+  { name: "iphone-setup", clicks: ["iPhone setup"], replies: {} },
+  { name: "iphone-setup-dark", scheme: "dark", clicks: ["iPhone setup"], replies: {} },
+  {
+    name: "main-iphone-received",
+    replies: {
+      get_iphone_status: {
+        state: "listening",
+        port: 47800,
+        requestedPort: 47800,
+        message: "Waiting for your iPhone on port 47800.",
+        lastReceived: { time: Date.UTC(2026, 11, 14, 9, 42, 5), phone: "iPhone 14 Pro" },
+        lastContact: Date.UTC(2026, 11, 14, 9, 42, 5),
+      },
+    },
+  },
   { name: "wizard-welcome", ...wizard([]) },
   { name: "wizard-welcome-dark", scheme: "dark", ...wizard([]) },
   { name: "wizard-phone-samsung-usb", ...wizard(["Get started", /^USB cable/, /^Samsung/]) },
   { name: "wizard-phone-huawei-wifi", ...wizard(["Get started", /^Wi-Fi/, /^Huawei/]) },
+  { name: "wizard-iphone", ...wizard(["Get started", /^iPhone/]) },
   {
     name: "wizard-connect-allow",
     ...wizard(["Get started", /^USB cable/, /^Samsung/, "Next"], {
