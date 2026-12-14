@@ -2,6 +2,7 @@
 
 pub mod adb;
 mod commands;
+pub mod iphone;
 pub mod logging;
 pub mod notify;
 pub mod privacy;
