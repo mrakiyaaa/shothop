@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { StatusCard } from "./StatusCard";
-import { connected, phone, status } from "@/test/fixtures";
+import { connected, iphoneStatus, listening, phone, status } from "@/test/fixtures";
 
 function card() {
   return screen.getByTestId("status-card");
@@ -122,5 +122,52 @@ describe("StatusCard", () => {
       </StatusCard>,
     );
     expect(screen.getByRole("button", { name: "Connect to SM S918B" })).toBeInTheDocument();
+  });
+});
+
+describe("StatusCard: iPhone line", () => {
+  it("is hidden unless the iPhone status is given", () => {
+    render(<StatusCard status={status()} />);
+    expect(screen.queryByTestId("iphone-line")).not.toBeInTheDocument();
+  });
+
+  it("off, with a way to set it up", () => {
+    const onIphone = vi.fn();
+    render(<StatusCard status={status()} iphone={iphoneStatus()} onIphone={onIphone} />);
+    const line = screen.getByTestId("iphone-line");
+    expect(line).toHaveAttribute("data-state", "off");
+    expect(line).toHaveTextContent("iPhone: Off");
+    fireEvent.click(screen.getByRole("button", { name: "Set up iPhone" }));
+    expect(onIphone).toHaveBeenCalledOnce();
+  });
+
+  it("waiting", () => {
+    render(<StatusCard status={connected()} iphone={listening()} onIphone={() => {}} />);
+    expect(screen.getByTestId("iphone-line")).toHaveTextContent(
+      "iPhone: Waiting for a screenshot (port 47800)",
+    );
+    expect(screen.getByRole("button", { name: "iPhone setup" })).toBeInTheDocument();
+  });
+
+  it("last received <time> from <phone name>", () => {
+    const time = new Date(2026, 11, 14, 10, 42, 5).getTime();
+    render(
+      <StatusCard
+        status={status()}
+        iphone={listening({ lastReceived: { time, phone: "Akila's iPhone" }, lastContact: time })}
+      />,
+    );
+    const line = screen.getByTestId("iphone-line");
+    expect(line).toHaveTextContent(/iPhone: Last received .*10.*42.* from Akila's iPhone/);
+  });
+
+  it("error", () => {
+    render(
+      <StatusCard
+        status={status()}
+        iphone={iphoneStatus({ state: "error", message: "Ports 47800 to 47819 are all in use." })}
+      />,
+    );
+    expect(screen.getByTestId("iphone-line")).toHaveTextContent("all in use");
   });
 });

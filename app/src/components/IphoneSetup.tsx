@@ -1,0 +1,292 @@
+import { CheckCircle2, CircleAlert, ExternalLink, Loader2, QrCode, Smartphone } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { iphoneShortcutUrl } from "@/config/iphone";
+import {
+  type IphonePairing,
+  type IphoneStatus,
+  errorMessage,
+  getIphonePairing,
+  openIphoneGuide,
+  qrCodeSvg,
+  svgUrl,
+} from "@/lib/api";
+import { iphoneSummary } from "@/lib/iphone";
+import { cn } from "@/lib/utils";
+
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <li className="space-y-2 rounded-xl border p-3">
+      <h3 className="text-sm font-semibold">
+        {n}. {title}
+      </h3>
+      <div className="space-y-2 text-sm">{children}</div>
+    </li>
+  );
+}
+
+function Qr({ svg, label, testId }: { svg: string; label: string; testId: string }) {
+  return (
+    <img
+      src={svgUrl(svg)}
+      alt={label}
+      data-testid={testId}
+      width={176}
+      height={176}
+      className="size-44 rounded-md border bg-white"
+    />
+  );
+}
+
+/** QR 1: the shortcut's iCloud link, or the recipe when the link isn't set. */
+function ShortcutQr({ url }: { url: string }) {
+  const [svg, setSvg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [guideError, setGuideError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!url) return;
+    let active = true;
+    qrCodeSvg(url)
+      .then((s) => {
+        if (active) setSvg(s);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(errorMessage(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [url]);
+
+  if (!url) {
+    return (
+      <div className="space-y-2" data-testid="shortcut-missing">
+        <p className="font-medium">Shortcut link not set yet.</p>
+        <p className="text-muted-foreground">
+          Build the shortcut once on your iPhone by following the recipe, then come back to step 2.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setGuideError(null);
+            openIphoneGuide().catch((e: unknown) => setGuideError(errorMessage(e)));
+          }}
+        >
+          <ExternalLink aria-hidden data-icon="inline-start" />
+          Open the shortcut recipe
+        </Button>
+        {guideError && (
+          <p role="alert" className="text-destructive">
+            {guideError}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p>
+        Scan this with the iPhone's Camera and tap <strong>Add Shortcut</strong>.
+      </p>
+      {svg && <Qr svg={svg} label="QR code to install the ShotHop shortcut" testId="shortcut-qr" />}
+      {!svg && !error && <Loader2 aria-hidden className="size-5 animate-spin" />}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+      <p className="text-xs break-all text-muted-foreground">{url}</p>
+    </div>
+  );
+}
+
+/** QR 2 itself, fetched when it mounts; unmounting forgets it (it holds the token). */
+function PairingCode() {
+  const [pairing, setPairing] = useState<IphonePairing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getIphonePairing()
+      .then((p) => {
+        if (active) setPairing(p);
+      })
+      .catch((e: unknown) => {
+        if (active) setError(errorMessage(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <>
+      {pairing && (
+        <>
+          <Qr svg={pairing.qrSvg} label="Pairing QR code for the shortcut" testId="pairing-qr" />
+          <p className="text-xs text-muted-foreground" data-testid="pairing-details">
+            {pairing.pcName}, {[pairing.host, ...pairing.addresses].filter(Boolean).join(", ")},
+            port {pairing.port}
+          </p>
+        </>
+      )}
+      {!pairing && !error && <Loader2 aria-hidden className="size-5 animate-spin" />}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** QR 2: the pairing data. Shown until a phone uses it, then hidden again. */
+function PairingQr({ status }: { status: IphoneStatus }) {
+  // The phone's last contact when QR 2 was shown (undefined: hidden). Any
+  // newer contact means a phone used the pairing, so the code (it holds
+  // the token) is hidden again.
+  const [shownWith, setShownWith] = useState<number | null | undefined>(
+    status.lastContact === null ? null : undefined,
+  );
+
+  // After a reset (no contact any more), show the new code.
+  const [prevContact, setPrevContact] = useState(status.lastContact);
+  if (prevContact !== status.lastContact) {
+    setPrevContact(status.lastContact);
+    if (status.lastContact === null) setShownWith(null);
+  }
+
+  const visible = shownWith !== undefined && status.lastContact === shownWith;
+
+  if (!visible) {
+    return (
+      <div className="space-y-2" data-testid="pairing-hidden">
+        <p className="flex items-center gap-2">
+          <CheckCircle2 aria-hidden className="size-4 text-emerald-600" />
+          {status.lastReceived
+            ? `Paired. Last screenshot from ${status.lastReceived.phone}.`
+            : "Paired. Your iPhone has reached ShotHop."}
+        </p>
+        <Button variant="outline" size="sm" onClick={() => setShownWith(status.lastContact)}>
+          <QrCode aria-hidden data-icon="inline-start" />
+          Show the pairing code again
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          For another iPhone, or one that asks to scan again.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p>
+        When the shortcut asks for the pairing code (the first time you run it), point the iPhone at
+        this code.
+      </p>
+      {/* A new port or a new token means new pairing data. */}
+      <PairingCode key={`${String(shownWith)}-${status.port}`} />
+      <p className="text-xs text-muted-foreground">
+        The code works only on your network. Don't share a photo of it.
+      </p>
+    </div>
+  );
+}
+
+interface IphoneSetupProps {
+  status: IphoneStatus | null;
+  /** "Receive from iPhone" is on in Settings. */
+  enabled: boolean;
+  /** Saving settings. */
+  busy: boolean;
+  onEnable: () => void;
+  onHelp: () => void;
+  /** The shortcut's iCloud link (config `iphoneShortcutUrl`). */
+  shortcutUrl?: string;
+}
+
+/** Everything to set up an iPhone: turn on, install, pair, Back Tap. */
+export function IphoneSetup({
+  status,
+  enabled,
+  busy,
+  onEnable,
+  onHelp,
+  shortcutUrl = iphoneShortcutUrl,
+}: IphoneSetupProps) {
+  const state = enabled ? (status?.state ?? "off") : "off";
+  return (
+    <div className="space-y-4" data-testid="iphone-setup" data-state={state}>
+      <p className="text-sm">
+        Your iPhone sends each screenshot to this PC over your Wi-Fi with an Apple Shortcut. No app
+        to install from the App Store, no cloud.
+      </p>
+
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="iphone-state"
+        className={cn(
+          "flex items-start gap-2 rounded-xl border p-3 text-sm",
+          state === "error" && "text-destructive",
+        )}
+      >
+        {state === "error" ? (
+          <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+        ) : (
+          <Smartphone aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        )}
+        <div className="min-w-0 flex-1 space-y-2">
+          <p>
+            {!enabled
+              ? "Receiving from iPhone is off."
+              : state === "listening"
+                ? iphoneSummary(status)
+                : state === "off"
+                  ? "Starting..."
+                  : (status?.message ?? "Starting...")}
+          </p>
+          {state === "listening" && status?.port !== status?.requestedPort && (
+            <p className="text-xs text-muted-foreground">{status?.message}</p>
+          )}
+          {!enabled && (
+            <Button size="sm" disabled={busy} onClick={onEnable}>
+              Turn on Receive from iPhone
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {enabled && state === "listening" && status && (
+        <ol className="space-y-3">
+          <Step n={1} title="Install the shortcut">
+            <ShortcutQr url={shortcutUrl} />
+          </Step>
+          <Step n={2} title="Pair it with this PC">
+            <PairingQr status={status} />
+          </Step>
+          <Step n={3} title="Send screenshots with a double tap">
+            <p>
+              On the iPhone, open{" "}
+              <strong>Settings &gt; Accessibility &gt; Touch &gt; Back Tap &gt; Double Tap</strong>{" "}
+              and pick <strong>Send to ShotHop</strong>.
+            </p>
+            <p>
+              Now double-tap the back of the iPhone: it takes a screenshot and sends it. Or share
+              any screenshot to <strong>Send to ShotHop</strong> from the Share sheet.
+            </p>
+            <p className="text-muted-foreground">
+              The first time, allow Shortcuts to find devices on your local network, and allow
+              ShotHop in Windows Firewall on private networks.
+            </p>
+          </Step>
+        </ol>
+      )}
+
+      <Button variant="link" size="sm" className="px-0" onClick={onHelp}>
+        iPhone not sending?
+      </Button>
+    </div>
+  );
+}

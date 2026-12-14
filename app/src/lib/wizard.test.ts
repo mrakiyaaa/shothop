@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  STEPS,
   type WizardAction,
   type WizardState,
   canGoNext,
   connectStateFor,
   initialWizardState,
+  previousStep,
   startWizard,
+  stepsFor,
   wizardReducer,
 } from "./wizard";
 import { connected, copied, phone, pipelineStatus, status } from "@/test/fixtures";
@@ -261,5 +264,32 @@ describe("connectStateFor", () => {
       active: usbPhone,
     });
     expect(connectStateFor(both, "wifi")).toBe("connected");
+  });
+});
+
+describe("wizard: iPhone", () => {
+  it("goes welcome, method, iphone, test, done and back", () => {
+    let s = wizardReducer(initialWizardState, { type: "next" });
+    s = wizardReducer(s, { type: "chooseMethod", method: "iphone" });
+    expect(s.step).toBe("iphone");
+    expect(canGoNext(s)).toBe(true);
+    s = wizardReducer(s, { type: "next" });
+    expect(s.step).toBe("test");
+    s = wizardReducer(s, { type: "skipTest" });
+    expect(s.step).toBe("done");
+    s = wizardReducer(s, { type: "back" });
+    expect(s.step).toBe("test");
+    s = wizardReducer(s, { type: "back" });
+    expect(s.step).toBe("iphone");
+    s = wizardReducer(s, { type: "back" });
+    expect(s.step).toBe("method");
+  });
+
+  it("has its own step list", () => {
+    expect(stepsFor("iphone")).toEqual(["welcome", "method", "iphone", "test", "done"]);
+    expect(stepsFor("usb")).toBe(STEPS);
+    expect(stepsFor(null)).toBe(STEPS);
+    expect(previousStep("test", "iphone")).toBe("iphone");
+    expect(previousStep("test", "usb")).toBe("connect");
   });
 });

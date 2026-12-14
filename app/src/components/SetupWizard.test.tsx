@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SetupWizard } from "./SetupWizard";
-import type { DeviceStatus, PipelineStatus, WifiStatus } from "@/lib/api";
+import type { DeviceStatus, IphoneStatus, PipelineStatus, WifiStatus } from "@/lib/api";
 import {
   connected,
   copied,
+  iphonePairing,
+  iphoneStatus,
+  listening,
   phone,
   pipelineStatus,
   savedPhone,
@@ -17,7 +20,12 @@ interface Props {
   pipeline?: PipelineStatus | null;
   wifi?: WifiStatus | null;
   busy?: boolean;
+  iphone?: IphoneStatus | null;
+  iphoneEnabled?: boolean;
 }
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 function setup(props: Props = {}) {
   const handlers = {
@@ -26,6 +34,7 @@ function setup(props: Props = {}) {
     onConnectSaved: vi.fn(),
     onResume: vi.fn(),
     onHelp: vi.fn(),
+    onEnableIphone: vi.fn(),
   };
   const view = (p: Props) => (
     <SetupWizard
@@ -33,6 +42,10 @@ function setup(props: Props = {}) {
       pipeline={p.pipeline === undefined ? pipelineStatus() : p.pipeline}
       wifi={p.wifi === undefined ? wifiStatus() : p.wifi}
       busy={p.busy ?? false}
+      iphone={p.iphone === undefined ? iphoneStatus() : p.iphone}
+      iphoneEnabled={p.iphoneEnabled ?? false}
+      settingsBusy={false}
+      shortcutUrl=""
       testTimeoutMs={1000}
       {...handlers}
     />
@@ -57,6 +70,7 @@ function toPhoneSteps(method: "USB cable" | "Wi-Fi", brand: string | RegExp) {
 }
 
 afterEach(() => {
+  invoke.mockReset();
   vi.useRealTimers();
 });
 
@@ -276,5 +290,57 @@ describe("SetupWizard", () => {
     click("Next");
     click("Skip this step");
     expect(screen.getByTestId("wizard-done")).toHaveTextContent("turn off Wireless debugging");
+  });
+});
+
+describe("SetupWizard: iPhone", () => {
+  it("offers iPhone as a third choice and skips the Android steps", () => {
+    const { onEnableIphone, onHelp } = setup();
+    click("Get started");
+    expect(screen.getByRole("button", { name: /^USB cable/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Wi-Fi/ })).toBeInTheDocument();
+    click(/^iPhone/);
+    expect(step()).toBe("iphone");
+    expect(screen.getByRole("heading", { name: "Set up your iPhone" })).toBeInTheDocument();
+    expect(screen.getByTestId("wizard-progress")).toHaveTextContent("Step 3 of 5");
+    // Off at first: one button turns it on.
+    expect(screen.getByTestId("iphone-setup")).toHaveAttribute("data-state", "off");
+    click("Turn on Receive from iPhone");
+    expect(onEnableIphone).toHaveBeenCalledOnce();
+    click("iPhone not sending?");
+    expect(onHelp).toHaveBeenCalledWith("iphone");
+  });
+
+  it("shows the setup steps once the receiver listens, then tests with Back Tap", () => {
+    invoke.mockImplementation((command: string) =>
+      command === "get_iphone_pairing"
+        ? Promise.resolve(iphonePairing())
+        : Promise.reject(`unexpected ${command}`),
+    );
+    const { rerender } = setup();
+    click("Get started");
+    click(/^iPhone/);
+    rerender({ iphone: listening(), iphoneEnabled: true });
+    expect(screen.getByText("Shortcut link not set yet.")).toBeInTheDocument();
+    expect(screen.getByText(/Back Tap/)).toBeInTheDocument();
+    click("Next");
+    expect(step()).toBe("test");
+    expect(screen.getByTestId("wizard-progress")).toHaveTextContent("Step 4 of 5");
+    expect(screen.getByTestId("wizard-test")).toHaveTextContent("double-tap the back");
+    // An iPhone screenshot counts like any other.
+    rerender({
+      iphone: listening(),
+      iphoneEnabled: true,
+      pipeline: pipelineStatus({ lastCopied: copied({ id: 9, device: "iPhone 14 Pro" }) }),
+    });
+    expect(screen.getByTestId("wizard-test")).toHaveAttribute("data-test", "copied");
+    click("Next");
+    expect(step()).toBe("done");
+    expect(screen.getByTestId("wizard-done")).toHaveTextContent("Receive from iPhone");
+    click("Back");
+    click("Back");
+    expect(step()).toBe("iphone");
+    click("Back");
+    expect(step()).toBe("method");
   });
 });

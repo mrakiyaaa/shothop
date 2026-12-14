@@ -4,6 +4,7 @@ import { ConnectionButton } from "@/components/ConnectionButton";
 import { connectionAction } from "@/lib/connection";
 import { DevicePicker } from "@/components/DevicePicker";
 import { HelpScreen } from "@/components/HelpScreen";
+import { IphoneScreen } from "@/components/IphoneScreen";
 import { PairDialog } from "@/components/PairDialog";
 import { ScreenshotGrid } from "@/components/ScreenshotGrid";
 import { ScreenshotPanel } from "@/components/ScreenshotPanel";
@@ -16,6 +17,7 @@ import { WifiReminder } from "@/components/WifiReminder";
 import { Button } from "@/components/ui/button";
 import { useDeviceStatus } from "@/hooks/useDeviceStatus";
 import { useHistory } from "@/hooks/useHistory";
+import { useIphoneStatus } from "@/hooks/useIphoneStatus";
 import { useLogExport } from "@/hooks/useLogExport";
 import { usePipelineStatus } from "@/hooks/usePipelineStatus";
 import { useSettings } from "@/hooks/useSettings";
@@ -32,9 +34,10 @@ import {
   getAdbVersion,
   setConnectionMode,
 } from "@/lib/api";
+import { iphoneSummary } from "@/lib/iphone";
 import type { TroubleTopic } from "@/lib/troubleshooting";
 
-type Screen = "main" | "settings" | "help" | "wizard";
+type Screen = "main" | "settings" | "help" | "wizard" | "iphone";
 
 type AdbState =
   { kind: "loading" } | { kind: "ready"; version: AdbVersion } | { kind: "error"; message: string };
@@ -53,6 +56,7 @@ function App() {
   const reminder = useWifiReminder();
   const logExport = useLogExport();
   const updates = useUpdates();
+  const iphone = useIphoneStatus();
   const [screen, setScreen] = useState<Screen>("main");
   /** Where Help and the wizard go back to. */
   const [helpReturn, setHelpReturn] = useState<Screen>("main");
@@ -110,6 +114,19 @@ function App() {
     if (view && !view.settings.setupDone) {
       void settings.save({ ...view.settings, setupDone: true });
     }
+  }
+
+  const iphoneEnabled = settings.view?.settings.iphoneReceiver ?? false;
+
+  function enableIphone() {
+    const view = settings.view;
+    if (view && !view.settings.iphoneReceiver) {
+      void settings.save({ ...view.settings, iphoneReceiver: true });
+    }
+  }
+
+  function openIphone() {
+    setScreen("iphone");
   }
 
   function neverRemind() {
@@ -172,6 +189,10 @@ function App() {
         onConnectSaved={(id) => void withBusy(id, () => connectSavedPhone(id))}
         onResume={() => void pipeline.setPaused(false)}
         onHelp={openHelp}
+        iphone={iphone.status}
+        iphoneEnabled={iphoneEnabled}
+        settingsBusy={settings.saving}
+        onEnableIphone={enableIphone}
       />
       {wifi.error && (
         <p role="alert" className="text-sm text-destructive">
@@ -192,6 +213,19 @@ function App() {
             onRunSetup={runSetup}
           />
         )}
+        {current === "iphone" && (
+          <IphoneScreen
+            status={iphone.status}
+            enabled={iphoneEnabled}
+            busy={settings.saving}
+            error={iphone.error ?? settings.error}
+            resetting={iphone.resetting}
+            onEnable={enableIphone}
+            onReset={() => void iphone.reset()}
+            onBack={() => setScreen("main")}
+            onHelp={() => openHelp("iphone")}
+          />
+        )}
         {current === "settings" && (
           <SettingsScreen
             view={settings.view}
@@ -209,6 +243,14 @@ function App() {
               error: updates.error,
               onCheck: () => void updates.check(),
               ...updateActions,
+            }}
+            iphone={{
+              summary: iphoneEnabled ? iphoneSummary(iphone.status) : "Off",
+              actualPort: iphone.status?.port ?? null,
+              resetting: iphone.resetting,
+              error: iphone.error,
+              onSetup: openIphone,
+              onReset: () => void iphone.reset(),
             }}
             focus={settingsFocus}
           />
@@ -267,7 +309,7 @@ function App() {
         <WifiReminder onDismiss={reminder.dismiss} onNever={neverRemind} busy={settings.saving} />
       )}
 
-      <StatusCard status={status}>
+      <StatusCard status={status} iphone={iphone.status} onIphone={openIphone}>
         <ConnectionButton
           action={connectionAction(status, wifi.status)}
           busy={wifiBusy !== null}

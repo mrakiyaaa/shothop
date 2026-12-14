@@ -12,6 +12,9 @@ import type {
 import {
   connected,
   copied,
+  iphonePairing,
+  iphoneStatus,
+  listening,
   phone,
   pipelineStatus,
   savedPhone,
@@ -48,6 +51,7 @@ function answer(custom: Record<string, unknown>) {
     get_history: [],
     get_settings: settingsView(),
     take_shell_requests: { action: null, error: null, wifiReminder: false },
+    get_iphone_status: iphoneStatus(),
     get_update_status: {
       state: "idle",
       currentVersion: "0.1.0-beta.1",
@@ -207,8 +211,9 @@ describe("App", () => {
     const { unmount } = render(<App />);
     await screen.findByText("No phone connected");
     unmount();
-    // The device, pipeline, Wi-Fi, history, two tray, the reminder and the update listeners all stop.
-    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(8));
+    // The device, pipeline, Wi-Fi, history, two tray, the reminder, the update and the
+    // iPhone listeners all stop.
+    await waitFor(() => expect(unlisten).toHaveBeenCalledTimes(9));
   });
 
   it("offers an update and installs only after Update now and Restart now", async () => {
@@ -762,5 +767,52 @@ describe("App", () => {
     expect(await screen.findByTestId("logs-error")).toHaveTextContent(
       "Couldn't write the zip file.",
     );
+  });
+
+  it("shows the iPhone line and opens iPhone setup from the main window", async () => {
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_settings: settingsView({ iphoneReceiver: true }),
+      get_iphone_status: listening(),
+      get_iphone_pairing: iphonePairing(),
+    });
+    render(<App />);
+    expect(await screen.findByTestId("iphone-line")).toHaveTextContent(
+      "iPhone: Waiting for a screenshot (port 47800)",
+    );
+    act(() =>
+      handlers["iphone-status"]?.({
+        payload: listening({ lastReceived: { time: Date.now(), phone: "iPhone 14 Pro" } }),
+      }),
+    );
+    expect(screen.getByTestId("iphone-line")).toHaveTextContent("from iPhone 14 Pro");
+    fireEvent.click(screen.getByRole("button", { name: "iPhone setup" }));
+    expect(await screen.findByTestId("iphone-screen")).toBeInTheDocument();
+    expect(await screen.findByTestId("pairing-qr")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByTestId("status-card")).toBeInTheDocument();
+  });
+
+  it("turns the receiver on from iPhone setup and resets pairing", async () => {
+    let saved: AppSettings | null = null;
+    answer({
+      adb_version: version,
+      get_status: status(),
+      get_iphone_status: iphoneStatus(),
+      update_settings: ({ settings }: { settings: AppSettings }) => {
+        saved = settings;
+        return Promise.resolve(settingsView(settings));
+      },
+      reset_iphone_pairing: listening(),
+      get_iphone_pairing: iphonePairing(),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Set up iPhone" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on Receive from iPhone" }));
+    await waitFor(() => expect(saved).toMatchObject({ iphoneReceiver: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset iPhone pairing..." }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset pairing" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("reset_iphone_pairing"));
   });
 });

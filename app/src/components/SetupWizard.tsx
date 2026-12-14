@@ -1,4 +1,4 @@
-import { Cable, CheckCircle2, CircleAlert, Loader2, Wifi } from "lucide-react";
+import { Cable, CheckCircle2, CircleAlert, Loader2, Smartphone, Wifi } from "lucide-react";
 import {
   type ClipboardEvent,
   type ReactNode,
@@ -8,10 +8,13 @@ import {
   useState,
 } from "react";
 import { Emphasis } from "@/components/Emphasis";
+import { IphoneSetup } from "@/components/IphoneSetup";
 import { Button } from "@/components/ui/button";
 import {
   type DeviceStatus,
+  type IphoneStatus,
   type PipelineStatus,
+  type Transport,
   type WifiStatus,
   deviceName,
   transportLabel,
@@ -26,11 +29,11 @@ import {
 } from "@/lib/phoneGuides";
 import { type TroubleTopic, topicFor } from "@/lib/troubleshooting";
 import {
-  STEPS,
   type WizardMethod,
   type WizardState,
   canGoNext,
   startWizard,
+  stepsFor,
   wizardReducer,
 } from "@/lib/wizard";
 import { cn } from "@/lib/utils";
@@ -51,6 +54,16 @@ interface SetupWizardProps {
   onConnectSaved: (id: string) => void;
   onResume: () => void;
   onHelp: (topic?: TroubleTopic) => void;
+  /** The iPhone receiver's status. */
+  iphone: IphoneStatus | null;
+  /** "Receive from iPhone" is on in Settings. */
+  iphoneEnabled: boolean;
+  /** Settings are being saved. */
+  settingsBusy: boolean;
+  /** Turns on "Receive from iPhone". */
+  onEnableIphone: () => void;
+  /** The shortcut's iCloud link (config `iphoneShortcutUrl`), for tests. */
+  shortcutUrl?: string;
   testTimeoutMs?: number;
 }
 
@@ -133,12 +146,18 @@ const TITLES: Record<WizardState["step"], string> = {
   brand: "Which phone do you have?",
   phone: "Set up your phone",
   connect: "Connect your phone",
+  iphone: "Set up your iPhone",
   test: "Take a screenshot now",
   done: "You're all set",
 };
 
-function otherMethod(method: WizardMethod | null): WizardMethod {
+function otherMethod(method: Transport): Transport {
   return method === "wifi" ? "usb" : "wifi";
+}
+
+/** The Android connection the wizard's connect step is about. */
+function transportOf(method: WizardMethod | null): Transport {
+  return method === "wifi" ? "wifi" : "usb";
 }
 
 function ConnectStep({
@@ -156,7 +175,7 @@ function ConnectStep({
   onConnectSaved: (id: string) => void;
   onChooseMethod: (method: WizardMethod) => void;
 }) {
-  const method = state.method ?? "usb";
+  const method = transportOf(state.method);
   const active = state.device?.active ?? null;
   const saved = wifi?.savedPhones[0] ?? null;
 
@@ -298,7 +317,12 @@ function TestStep({
   onRetry: () => void;
   onHelp: (topic?: TroubleTopic) => void;
 }) {
-  const hint = screenshotHint(state.brand);
+  const hint =
+    state.method === "iphone"
+      ? {
+          text: "On your iPhone, **double-tap the back** (Back Tap), or share a screenshot to **Send to ShotHop**.",
+        }
+      : screenshotHint(state.brand);
   const copied = state.copied;
   return (
     <div className="space-y-3" data-testid="wizard-test" data-test={state.test}>
@@ -369,6 +393,11 @@ export function SetupWizard({
   onConnectSaved,
   onResume,
   onHelp,
+  iphone,
+  iphoneEnabled,
+  settingsBusy,
+  onEnableIphone,
+  shortcutUrl,
   testTimeoutMs = TEST_TIMEOUT_MS,
 }: SetupWizardProps) {
   const [state, dispatch] = useReducer(wizardReducer, null, () => startWizard(device, pipeline));
@@ -396,7 +425,8 @@ export function SetupWizard({
     heading.current?.focus();
   }, [state.step]);
 
-  const index = STEPS.indexOf(state.step);
+  const steps = stepsFor(state.method);
+  const index = steps.indexOf(state.step);
   const title =
     state.step === "phone" ? `Set up your ${brandName(state.brand)}` : TITLES[state.step];
   const method = state.method ?? "usb";
@@ -407,10 +437,13 @@ export function SetupWizard({
       body = (
         <div className="space-y-3 text-sm">
           <p>
-            Take a screenshot on your Android phone, and a second later it's on this PC's clipboard,
-            ready for Ctrl+V in Excel, Word, Teams or anywhere else.
+            Take a screenshot on your Android phone or iPhone, and a second later it's on this PC's
+            clipboard, ready for Ctrl+V in Excel, Word, Teams or anywhere else.
           </p>
-          <p>Setup takes about 3 minutes. You'll need your phone, and a USB data cable or Wi-Fi.</p>
+          <p>
+            Setup takes about 3 minutes. You'll need your phone, and a USB data cable or the same
+            Wi-Fi as this PC.
+          </p>
           <p className="text-muted-foreground">
             Everything stays on this PC: no account, no cloud.
           </p>
@@ -433,6 +466,13 @@ export function SetupWizard({
             hint="No cable once it's set up. Android 11 and later, on the same Wi-Fi as this PC."
             icon={<Wifi aria-hidden className="mt-0.5 size-5 shrink-0" />}
             onChoose={() => dispatch({ type: "chooseMethod", method: "wifi" })}
+          />
+          <Choice
+            selected={state.method === "iphone"}
+            title="iPhone"
+            hint="Sends screenshots over Wi-Fi with an Apple Shortcut. On the same Wi-Fi as this PC."
+            icon={<Smartphone aria-hidden className="mt-0.5 size-5 shrink-0" />}
+            onChoose={() => dispatch({ type: "chooseMethod", method: "iphone" })}
           />
         </div>
       );
@@ -476,6 +516,18 @@ export function SetupWizard({
         />
       );
       break;
+    case "iphone":
+      body = (
+        <IphoneSetup
+          status={iphone}
+          enabled={iphoneEnabled}
+          busy={settingsBusy}
+          onEnable={onEnableIphone}
+          onHelp={() => onHelp("iphone")}
+          shortcutUrl={shortcutUrl}
+        />
+      );
+      break;
     case "test":
       body = (
         <TestStep
@@ -508,6 +560,12 @@ export function SetupWizard({
               reminds you when you disconnect.
             </p>
           )}
+          {method === "iphone" && (
+            <p>
+              Keep <strong className="font-semibold">Receive from iPhone</strong> on in Settings.
+              Your iPhone and this PC need to be on the same Wi-Fi.
+            </p>
+          )}
         </div>
       );
       break;
@@ -519,7 +577,7 @@ export function SetupWizard({
     <div className="flex flex-1 flex-col gap-4" data-testid="setup-wizard" data-step={state.step}>
       <header className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground" data-testid="wizard-progress">
-          Step {index + 1} of {STEPS.length}
+          Step {index + 1} of {steps.length}
         </p>
         {state.step !== "done" && (
           <Button variant="ghost" size="sm" onClick={onFinish}>

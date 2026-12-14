@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { ResetIphonePairing } from "@/components/ResetIphonePairing";
 import { type UpdateActions, UpdateDetails } from "@/components/UpdateBanner";
 import {
   type AppSettings,
@@ -36,6 +37,19 @@ export interface UpdatesView extends Omit<UpdateActions, "onLater"> {
   /** A failed request, in plain English. */
   error: string | null;
   onCheck: () => void;
+}
+
+/** The iPhone receiver, as Settings shows it. */
+export interface IphoneSettingsView {
+  /** "off", "waiting ..." or the last screenshot, in plain English. */
+  summary: string;
+  /** The port in use, when it differs from the one chosen. */
+  actualPort: number | null;
+  resetting: boolean;
+  /** A failed reset, in plain English. */
+  error: string | null;
+  onSetup: () => void;
+  onReset: () => void;
 }
 
 /** The state of Export logs. */
@@ -57,6 +71,7 @@ interface SettingsScreenProps {
   onExportLogs: () => void;
   logExport: LogExportView;
   updates: UpdatesView;
+  iphone: IphoneSettingsView;
   /** Scroll to this section when the screen opens (the tray's Check for updates). */
   focus?: "about";
 }
@@ -127,10 +142,13 @@ export function SettingsScreen({
   onExportLogs,
   logExport,
   updates,
+  iphone,
   focus,
 }: SettingsScreenProps) {
   const [folder, setFolder] = useState("");
   const folderId = useId();
+  const [port, setPort] = useState<string | null>(null);
+  const portId = useId();
   const aboutRef = useRef<HTMLElement>(null);
   const loaded = view !== null;
 
@@ -166,6 +184,17 @@ export function SettingsScreen({
   const s = view.settings;
   const change = (patch: Partial<AppSettings>) => onSave({ ...s, ...patch });
   const saveFolder = s.saveFolder ?? view.defaultSaveFolder;
+
+  const portText = port ?? String(s.iphonePort);
+  const portNumber = Number(portText);
+  const portValid = /^\d{4,5}$/.test(portText) && portNumber >= 1024 && portNumber <= 65535;
+
+  function savePort(event: FormEvent) {
+    event.preventDefault();
+    if (!portValid) return;
+    if (portNumber !== s.iphonePort) onSave({ ...s, iphonePort: portNumber });
+    setPort(null);
+  }
 
   function addFolder(event: FormEvent) {
     event.preventDefault();
@@ -267,6 +296,61 @@ export function SettingsScreen({
           disabled={saving}
           onChange={(wifiReminder) => change({ wifiReminder })}
         />
+      </Section>
+
+      <Section title="iPhone">
+        <Toggle
+          label="Receive from iPhone"
+          hint="Listens on your local network for the ShotHop shortcut on your iPhone. When it's off, nothing listens."
+          checked={s.iphoneReceiver}
+          disabled={saving}
+          onChange={(iphoneReceiver) => change({ iphoneReceiver })}
+        />
+        <p className="text-sm" data-testid="iphone-summary">
+          {iphone.summary}
+        </p>
+        <form className="space-y-1" onSubmit={savePort}>
+          <Label htmlFor={portId}>Port</Label>
+          <div className="flex gap-2">
+            <Input
+              id={portId}
+              value={portText}
+              inputMode="numeric"
+              autoComplete="off"
+              className="w-28"
+              aria-invalid={!portValid}
+              aria-describedby={`${portId}-hint`}
+              onChange={(e) => setPort(e.target.value.trim())}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              disabled={saving || !portValid || portNumber === s.iphonePort}
+            >
+              Save port
+            </Button>
+          </div>
+          <p id={`${portId}-hint`} className="text-xs text-muted-foreground">
+            {portValid
+              ? `ShotHop uses the next free port if ${s.iphonePort} is busy${
+                  iphone.actualPort !== null && iphone.actualPort !== s.iphonePort
+                    ? ` (now ${iphone.actualPort})`
+                    : ""
+                }. After changing it, pair your iPhone again.`
+              : "Pick a port from 1024 to 65535."}
+          </p>
+        </form>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={iphone.onSetup}>
+            Set up iPhone...
+          </Button>
+          <ResetIphonePairing busy={iphone.resetting} onReset={iphone.onReset} />
+        </div>
+        {iphone.error && (
+          <p role="alert" className="text-sm text-destructive" data-testid="iphone-settings-error">
+            {iphone.error}
+          </p>
+        )}
       </Section>
 
       <Section title="Extra screenshot folders">

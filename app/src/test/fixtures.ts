@@ -2,6 +2,8 @@ import type {
   AppSettings,
   Device,
   DeviceStatus,
+  IphonePairing,
+  IphoneStatus,
   PipelineStatus,
   SavedPhone,
   ScreenshotCopied,
@@ -93,6 +95,8 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     wifiReminder: true,
     setupDone: true,
     checkUpdates: true,
+    iphoneReceiver: false,
+    iphonePort: 47800,
     ...overrides,
   };
 }
@@ -101,5 +105,40 @@ export function settingsView(overrides: Partial<AppSettings> = {}): SettingsView
   return {
     settings: appSettings(overrides),
     defaultSaveFolder: "C:\\Users\\Me\\Pictures\\ShotHop",
+  };
+}
+
+export function iphoneStatus(overrides: Partial<IphoneStatus> = {}): IphoneStatus {
+  return {
+    state: "off",
+    port: null,
+    requestedPort: 47800,
+    message: "Receiving from iPhone is off.",
+    lastReceived: null,
+    lastContact: null,
+    ...overrides,
+  };
+}
+
+export function listening(overrides: Partial<IphoneStatus> = {}): IphoneStatus {
+  return iphoneStatus({
+    state: "listening",
+    port: 47800,
+    message: "Waiting for your iPhone on port 47800.",
+    ...overrides,
+  });
+}
+
+export const TEST_TOKEN = "dGVzdC10b2tlbi10aGF0LWlzLTMyLWJ5dGVzLWxvbmc";
+
+export function iphonePairing(overrides: Partial<IphonePairing> = {}): IphonePairing {
+  return {
+    payload: `{"v":1,"name":"DESKTOP-1","h":"desktop-1.local","ip":["192.168.1.20"],"p":47800,"t":"${TEST_TOKEN}"}`,
+    qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    pcName: "DESKTOP-1",
+    host: "desktop-1.local",
+    addresses: ["192.168.1.20"],
+    port: 47800,
+    ...overrides,
   };
 }

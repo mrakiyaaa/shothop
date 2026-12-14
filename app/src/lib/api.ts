@@ -167,6 +167,10 @@ export interface AppSettings {
   setupDone: boolean;
   /** Check for a newer ShotHop on start and every 6 hours. */
   checkUpdates: boolean;
+  /** Listen for screenshots from an iPhone on the local network. Off by default. */
+  iphoneReceiver: boolean;
+  /** Port the iPhone receiver listens on (the next free one if it's busy). */
+  iphonePort: number;
 }
 
 /** Mirrors `SettingsView` in src-tauri/src/settings.rs. */
@@ -219,6 +223,48 @@ export type UpdateStatus = UpdateState & {
 
 /** Sent whenever the update status changes. */
 export const UPDATE_STATUS_EVENT = "update-status";
+
+/** Mirrors `IphoneState` in src-tauri/src/iphone/manager.rs. */
+export type IphoneState = "off" | "listening" | "error";
+
+/** Mirrors `LastReceived` in src-tauri/src/iphone/manager.rs. */
+export interface LastReceived {
+  /** Milliseconds since the Unix epoch. */
+  time: number;
+  /** The phone's name ("iPhone" if the shortcut didn't send one). */
+  phone: string;
+}
+
+/** Mirrors `IphoneStatus` in src-tauri/src/iphone/manager.rs. Never holds the token. */
+export interface IphoneStatus {
+  state: IphoneState;
+  /** The port in use while listening (the chosen one, or the next free one). */
+  port: number | null;
+  /** The port chosen in Settings. */
+  requestedPort: number;
+  /** What's going on, in plain English. */
+  message: string;
+  lastReceived: LastReceived | null;
+  /** When a phone last used the current pairing, in ms since the Unix epoch. */
+  lastContact: number | null;
+}
+
+/** Mirrors `IphonePairing` in src-tauri/src/iphone/manager.rs: QR 2 and what it holds. */
+export interface IphonePairing {
+  /** The compact JSON in QR 2 (holds the token: never show it as text). */
+  payload: string;
+  /** QR 2 as an SVG document. */
+  qrSvg: string;
+  pcName: string;
+  /** "<hostname>.local", when the PC has a usable host name. */
+  host: string | null;
+  /** The PC's private IPv4 addresses, best first. */
+  addresses: string[];
+  port: number;
+}
+
+/** Sent whenever the iPhone receiver's status changes. */
+export const IPHONE_STATUS_EVENT = "iphone-status";
 
 export function getAdbVersion(): Promise<AdbVersion> {
   return invoke<AdbVersion>("adb_version");
@@ -426,6 +472,41 @@ export interface PendingShellRequests {
  */
 export function takeShellRequests(): Promise<PendingShellRequests> {
   return invoke<PendingShellRequests>("take_shell_requests");
+}
+
+/** The iPhone receiver's status. */
+export function getIphoneStatus(): Promise<IphoneStatus> {
+  return invoke<IphoneStatus>("get_iphone_status");
+}
+
+/** Calls `handler` with every new iPhone receiver status. */
+export function onIphoneStatus(handler: (status: IphoneStatus) => void): Promise<UnlistenFn> {
+  return listen<IphoneStatus>(IPHONE_STATUS_EVENT, (event) => handler(event.payload));
+}
+
+/** QR 2, the pairing data for the shortcut. Fails while the receiver is off. */
+export function getIphonePairing(): Promise<IphonePairing> {
+  return invoke<IphonePairing>("get_iphone_pairing");
+}
+
+/** Makes a new pairing token: iPhones paired before must scan QR 2 again. */
+export function resetIphonePairing(): Promise<IphoneStatus> {
+  return invoke<IphoneStatus>("reset_iphone_pairing");
+}
+
+/** A QR code (SVG) for an https:// link. */
+export function qrCodeSvg(text: string): Promise<string> {
+  return invoke<string>("qr_code_svg", { text });
+}
+
+/** Opens the shortcut recipe (docs/iphone-shortcut.md) in the browser. */
+export function openIphoneGuide(): Promise<void> {
+  return invoke<void>("open_iphone_guide");
+}
+
+/** Turns an SVG document into an image URL (the CSP allows data: images). */
+export function svgUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 /** The name to show for a phone. */
