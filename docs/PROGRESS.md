@@ -68,6 +68,14 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 9: run a 100-shot session on a real phone: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 -Iterations 100 -Release`.
 - Phase 9: under a Windows account whose name has spaces or non-English letters (for example "Jörg Müller"), install ShotHop and copy a screenshot (automated tests cover the folders and adb's install path, not a real account or `adb pull` to such a path).
 - Phase 9: on Windows 10, run the main flows (install, connect, copy, tray, update banner); only Windows 11 was tested.
+- Phase 11: build the **Send to ShotHop** shortcut on the iPhone 14 Pro from `docs/iphone-shortcut.md`, share it with **Copy iCloud Link**, paste the link into `iphoneShortcutUrl` in `app/src/config/iphone.ts`, and check QR 1 in ShotHop's iPhone panel installs it. Until then the panel shows "Shortcut link not set yet".
+- Phase 11: turn on Receive from iPhone; when Windows Firewall asks, allow ShotHop on **Private networks** (and check nothing is allowed on Public).
+- Phase 11: run the shortcut once and scan the pairing code; allow the iPhone's **Local Network** prompt for Shortcuts. Check the pairing code hides in ShotHop after the first contact.
+- Phase 11: set **Settings > Accessibility > Touch > Back Tap > Double Tap > Send to ShotHop** and check a double tap sends the screenshot (status card shows "Last received ... from <phone name>").
+- Phase 11: check whether the Shortcuts "running" banner appears in the screenshot. If it does, add **Wait 1 second** before **Take Screenshot** in the shortcut (and in `docs/iphone-shortcut.md`).
+- Phase 11: paste the received screenshot into Excel with Ctrl+V (real end-to-end), and note the double-tap-to-clipboard time.
+- Phase 11: check the phone name shown (iOS 16+ may report only "iPhone" for Device Details > Device Name), the `<hostname>.local` fallback when the saved IP is on another network, and that **Reset iPhone pairing** makes the old shortcut say to pair again (401 `pair_again`).
+- Phase 11: on office or hotel Wi-Fi that isolates clients, confirm the troubleshooting advice (iPhone Personal Hotspot) works.
 
 ## Blocked
 - (none)

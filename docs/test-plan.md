@@ -63,6 +63,11 @@ Where a row says "Win 10, Win 11", the automated part ran on Win 11 only; Win 10
 | FR-22 | Export logs: zip contents, nothing personal (real user name and home folder scanned) | - | Automated | `tests/log_export.rs`, `support` and `privacy` tests |
 | FR-23 | Wireless debugging reminder once per session; Wi-Fi sessions ended on quit | Sim | Automated | `reminder` tests, `shutdown_ends_wifi_sessions_and_checks`, `WifiReminder.test.tsx`, `App.test.tsx` reminder tests |
 | FR-23 | Reminder seen on a real Wi-Fi session | Any | Needs a human | PROGRESS "Phase 6: connect over Wi-Fi, then choose USB" |
+| FR-24 | Receiver: bearer token (constant-time), private/link-local peers only, 25 MB cap, PNG/JPEG only (HEIC told to convert), 2 uploads/s, JSON errors, no CORS, port fallback, stops when off | Sim | Automated | `iphone::{token,net,request,server,manager}` tests, `tests/iphone.rs` (14 tests over real HTTP) |
+| FR-24 | Pushed screenshot goes through the pipeline: clipboard, history, save folder, paused, corrupt image; Android and iPhone at the same time | Sim | Automated | `a_pushed_screenshot_*` (pipeline), `tests/iphone.rs` |
+| FR-24 | Real PNG over HTTP to the real clipboard (1179 x 2556), latency | Sim (shothop-dev) | Automated (local) | `scripts/e2e-iphone-sim.ps1` |
+| FR-24 | Real iPhone: shortcut, Back Tap, Local Network permission, Windows Firewall prompt, paste into Excel | iPhone 14 Pro | Needs a human | PROGRESS "Phase 11" items |
+| FR-25 | Pairing QR payload, QR shown/hidden after first contact, reset pairing, status states, shortcut link set or missing, wizard iPhone path | Sim | Automated | `IphoneSetup.test.tsx`, `ResetIphonePairing.test.tsx`, `iphone.test.ts`, `SettingsScreen.test.tsx`, `SetupWizard.test.tsx`, `wizard.test.ts`, `App.test.tsx`, `pairing_*` Rust tests |
 
 ## Non-functional requirements
 
@@ -83,7 +88,7 @@ Where a row says "Win 10, Win 11", the automated part ran on Win 11 only; Win 10
 | Reliability | Windows user name with spaces or non-English letters: temp, save and history folders, adb's folder, log redaction | Automated | `tests/unicode_paths.rs`, `privacy` tests |
 | Reliability | Real Windows account named like "Jörg Müller" or "张 伟": install, copy a screenshot | Needs a human | Install the release under such an account and run `e2e-device.ps1` |
 | Install | Per-user NSIS installer (no admin), Start menu shortcut, silent install/uninstall keeps settings; portable zip | Automated (release run) + Needs a human (Win 10, SmartScreen) | `release.yml` run, Phase 7 silent install; PROGRESS "Phase 7: on a PC without developer tools" |
-| Privacy | No network except the update check and GitHub; no telemetry; logs and exports hold no user name, home folder, computer name or image data | Automated | `privacy` tests, `tests/log_export.rs`, strict CSP (`tauri.conf.json`) |
+| Privacy | No network except the update check, GitHub and (only when Receive from iPhone is on) the local iPhone receiver, which refuses non-private peers and never logs the token or image data; no telemetry; logs and exports hold no user name, home folder, computer name or image data | Automated | `privacy` tests, `tests/log_export.rs`, strict CSP (`tauri.conf.json`) |
 | Security | No secrets in the repo; updater signatures required; webview has no shell/updater/log permission | Automated (review + CI) | `capabilities/default.json`, `requireSignedVersion`, `e2e-updater.ps1` (bad signature refused) |
 | Security | Signed installer when a certificate exists | Needs a human (certificate) | `docs/releasing.md` |
 | Compatibility | Pasted image in Excel, Word, Teams, Outlook, browser tools | Automated (clipboard formats) + Needs a human | `tests/clipboard.rs`; PROGRESS "Phase 3: paste a copied screenshot into Excel..." |
@@ -96,11 +101,11 @@ Where a row says "Win 10, Win 11", the automated part ran on Win 11 only; Win 10
 |---|---|---|
 | Download button: latest stable, beta fallback, no release, API failure, drafts ignored | Automated | `download-button.test.tsx`, `releases.test.ts` |
 | Changelog parser: headings, lists, links (only http/https/site paths), HTML stays text | Automated | `changelog.test.ts`, `markdown.test.tsx` |
-| Every page loads with no console errors, internal links work, 404 page, SEO files, no cookies, FAQ by keyboard | Automated | `web/e2e/smoke.spec.ts` (Playwright, system Chrome, also in CI) |
+| Every page loads with no console errors, internal links work, 404 page, SEO files, no cookies, FAQ by keyboard, iPhone section and "New in 1.1" card | Automated | `web/e2e/smoke.spec.ts` (Playwright, system Chrome, also in CI) |
 | Lighthouse 95+ (performance, accessibility, best practices, SEO) on Home and Setup, mobile and desktop, light and dark | Automated (local) | `pnpm --filter web lighthouse` (last: 100 in all four) |
 | Deployed on Vercel, Open Graph preview, real download link after the first published release, phone and 125%/150% reading | Needs a human | PROGRESS "Phase 8" items |
 
 ## Not covered on purpose
 
-- iPhone, macOS and Linux (out of scope for v1).
+- macOS and Linux (out of scope). iPhone is covered from v1.1 (FR-24, FR-25) through a Shortcut, not a USB or adb path.
 - HarmonyOS NEXT: has no adb; the troubleshooting panel says so (needs a human to confirm on a device).

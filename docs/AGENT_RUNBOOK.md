@@ -179,6 +179,8 @@ pnpm --filter app tauri build --debug --no-bundle
 pnpm --filter web lint && pnpm --filter web build   # before Phase 8 replaces site/: pnpm --filter site build
 # From Phase 3 on, when a phone is connected (adb devices shows "device"):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1
+# From Phase 11 on (Windows; no phone needed, uses the real clipboard):
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-iphone-sim.ps1
 ```
 
 A phase is **DONE** only when every gate passes, CI is green, its "Done when" checks pass, and the PR is merged.
