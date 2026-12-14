@@ -86,8 +86,9 @@ impl IphoneStatus {
     }
 }
 
-/// What the pairing screen shows: QR 2 and what it holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What the pairing screen shows: QR 2 and what it holds. Its `Debug` leaves
+/// out the payload and the QR, which hold the token.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IphonePairing {
     /// The compact JSON in QR 2 (holds the token).
@@ -100,6 +101,19 @@ pub struct IphonePairing {
     /// The PC's private IPv4 addresses, best first.
     pub addresses: Vec<String>,
     pub port: u16,
+}
+
+impl std::fmt::Debug for IphonePairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IphonePairing")
+            .field("payload", &"<hidden>")
+            .field("qr_svg", &"<hidden>")
+            .field("pc_name", &self.pc_name)
+            .field("host", &self.host)
+            .field("addresses", &self.addresses)
+            .field("port", &self.port)
+            .finish()
+    }
 }
 
 /// The pairing payload, in the order the recipe documents it.
@@ -504,6 +518,22 @@ mod tests {
         assert!(valid_port(65535));
         assert!(!valid_port(80));
         assert!(!valid_port(0));
+    }
+
+    #[test]
+    fn pairing_debug_hides_the_token() {
+        let token = "SECRET-TOKEN-abcdefghijklmnopqrstuvwxyz0123";
+        let pairing = IphonePairing {
+            payload: pairing_payload("PC", None, &["192.168.1.20".into()], 47800, token),
+            qr_svg: format!("<svg>{token}</svg>"),
+            pc_name: "PC".into(),
+            host: None,
+            addresses: vec!["192.168.1.20".into()],
+            port: 47800,
+        };
+        let shown = format!("{pairing:?} {pairing:#?}");
+        assert!(!shown.contains(token), "{shown}");
+        assert!(shown.contains("192.168.1.20") && shown.contains("47800"));
     }
 
     #[test]
