@@ -74,6 +74,11 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test --features dev-cli --bin shothop-dev --bin fake-adb
 
+      # Real HTTP upload to the iPhone receiver, checked on the runner's clipboard (no phone needed).
+      - name: iPhone receiver end-to-end
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-iphone-sim.ps1
+
       - name: App debug build
         run: pnpm --filter app tauri build --debug --no-bundle
 
