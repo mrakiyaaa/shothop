@@ -79,12 +79,16 @@ pub fn mdns_host() -> Option<String> {
     host_label(&name).map(|h| format!("{h}.local"))
 }
 
-/// A host name as one DNS label: letters, digits and hyphens, at most 63.
+/// A host name as one mDNS label: letters, digits, hyphens and underscores
+/// (Windows allows `_` in computer names, and mDNS, RFC 6762, takes any
+/// characters; Windows answers such names), at most 63.
 pub fn host_label(name: &str) -> Option<String> {
     let label = name.split('.').next()?.trim().to_ascii_lowercase();
     let ok = !label.is_empty()
         && label.len() <= 63
-        && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         && !label.starts_with('-')
         && !label.ends_with('-');
     ok.then_some(label)
@@ -178,6 +182,7 @@ mod tests {
             host_label("laptop.corp.example.com").as_deref(),
             Some("laptop")
         );
+        assert_eq!(host_label("MY_PC").as_deref(), Some("my_pc"));
         assert_eq!(host_label("bad name"), None);
         assert_eq!(host_label("-x"), None);
         assert_eq!(host_label(""), None);
