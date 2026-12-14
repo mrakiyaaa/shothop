@@ -7,11 +7,12 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::adb::{Adb, AdbError, AdbVersion, Device, DeviceManager, DeviceStatus};
+use crate::iphone::{IphonePairing, IphoneReceiver, IphoneStatus, PipelineDelivery};
 use crate::privacy::Redactor;
 use crate::screenshot::save::default_save_dir;
 use crate::screenshot::{AdbSource, Pipeline, PipelineStatus, ScreenshotCopied, SystemClipboard};
 use crate::settings::{AppSettings, SettingsView};
-use crate::shell::{self, AppSettingsManager, MAIN_WINDOW, apply_settings};
+use crate::shell::{self, AppSettingsManager, MAIN_WINDOW, TauriJsonStore, apply_settings};
 use crate::support::{AboutInfo, export_to_file, windows_version};
 use crate::updater::{InstallOutcome, TauriUpdates, UpdateManager, UpdateStatus, release_url};
 use crate::wifi::app::TauriStore;
@@ -26,6 +27,10 @@ pub type AppPipeline = Arc<Pipeline<AdbSource, SystemClipboard>>;
 
 /// The Wi-Fi manager the app runs, shared with the commands.
 pub type AppWifi = Arc<WifiManager<Adb, TauriStore<tauri::Wry>, AppDevices>>;
+
+/// The iPhone receiver the app runs, shared with the commands.
+pub type AppIphone =
+    Arc<IphoneReceiver<PipelineDelivery<AdbSource, SystemClipboard>, TauriJsonStore<tauri::Wry>>>;
 
 /// The update checker the app runs, shared with the commands.
 pub type AppUpdates = Arc<UpdateManager<TauriUpdates<tauri::Wry>>>;
@@ -279,6 +284,10 @@ fn about_details(settings: &AppSettings, wifi: Option<&WifiStatus>) -> Vec<(Stri
             "Check for updates".to_owned(),
             on_off(settings.check_updates),
         ),
+        (
+            "Receive from iPhone".to_owned(),
+            on_off(settings.iphone_receiver),
+        ),
     ];
     if let Some(wifi) = wifi {
         details.push((
@@ -451,6 +460,50 @@ pub fn open_release_notes(version: String) -> Result<(), String> {
         .map_err(|_| "Couldn't open the browser.".to_owned())
 }
 
+// ----- iPhone -----
+
+/// Where the shortcut recipe lives (shown when the install link isn't set).
+pub const IPHONE_GUIDE_URL: &str =
+    "https://github.com/mrakiyaaa/shothop/blob/master/docs/iphone-shortcut.md";
+/// Longest text [`qr_code_svg`] turns into a QR code.
+const MAX_QR_TEXT: usize = 512;
+
+/// The iPhone receiver's status (also sent as the `iphone-status` event).
+#[tauri::command]
+pub fn get_iphone_status(iphone: State<'_, AppIphone>) -> IphoneStatus {
+    iphone.status()
+}
+
+/// QR 2: the pairing data for the shortcut (holds the token). Only while
+/// receiving from iPhone is on.
+#[tauri::command]
+pub async fn get_iphone_pairing(iphone: State<'_, AppIphone>) -> Result<IphonePairing, String> {
+    iphone.pairing().await
+}
+
+/// Makes a new pairing token: phones paired before must scan QR 2 again.
+#[tauri::command]
+pub async fn reset_iphone_pairing(iphone: State<'_, AppIphone>) -> Result<IphoneStatus, String> {
+    iphone.reset_pairing().await
+}
+
+/// A QR code for a web link (QR 1, the shortcut's iCloud link), as SVG.
+#[tauri::command]
+pub fn qr_code_svg(text: String) -> Result<String, String> {
+    let link = text.starts_with("https://") && text.len() <= MAX_QR_TEXT;
+    if !link || text.chars().any(char::is_whitespace) {
+        return Err("That isn't a web link.".into());
+    }
+    crate::wifi::qr::qr_svg(&text)
+}
+
+/// Opens the shortcut recipe on GitHub in the browser.
+#[tauri::command]
+pub fn open_iphone_guide() -> Result<(), String> {
+    tauri_plugin_opener::open_url(IPHONE_GUIDE_URL, None::<&str>)
+        .map_err(|_| "Couldn't open the browser.".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,7 +521,16 @@ mod tests {
         assert!(text.contains("Extra folders: 1"));
         assert!(text.contains("Image size: 100%"));
         assert!(text.contains("Check for updates: on"));
+        assert!(text.contains("Receive from iPhone: off"));
         assert!(!text.contains("Shots"), "{text}");
+    }
+
+    #[test]
+    fn qr_codes_only_for_web_links() {
+        assert!(qr_code_svg("https://www.icloud.com/shortcuts/abc123".into()).is_ok());
+        assert!(qr_code_svg("http://example.com".into()).is_err());
+        assert!(qr_code_svg("https://x y".into()).is_err());
+        assert!(qr_code_svg(format!("https://{}", "a".repeat(600))).is_err());
     }
 }
 

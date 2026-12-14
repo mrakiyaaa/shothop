@@ -1,7 +1,7 @@
 //! The user's settings (save folder, keep copies, sound, notifications,
 //! start with Windows, image size, extra screenshot folders, the Wireless
 //! debugging reminder, whether the setup wizard was done, automatic update
-//! checks), kept in
+//! checks, receiving from an iPhone), kept in
 //! `tauri-plugin-store` as `settings.json`.
 
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::iphone::{DEFAULT_PORT, valid_port};
 use crate::screenshot::PipelineConfig;
 use crate::screenshot::listing::normalize_folder;
 use crate::screenshot::resize::{SCALES, valid_scale};
@@ -47,6 +48,11 @@ pub struct AppSettings {
     /// Check GitHub for a newer ShotHop on start and once a day (FR-21).
     /// Updates are only installed when the user agrees.
     pub check_updates: bool,
+    /// Listen for screenshots from an iPhone on the local network (FR-24).
+    /// Off by default: nothing listens until the user turns it on.
+    pub iphone_receiver: bool,
+    /// Port the iPhone receiver listens on (the next free one if it's busy).
+    pub iphone_port: u16,
 }
 
 impl Default for AppSettings {
@@ -62,6 +68,8 @@ impl Default for AppSettings {
             wifi_reminder: true,
             setup_done: false,
             check_updates: true,
+            iphone_receiver: false,
+            iphone_port: DEFAULT_PORT,
         }
     }
 }
@@ -83,6 +91,9 @@ impl AppSettings {
                 .take(MAX_CUSTOM_FOLDERS),
         );
         settings.save_folder = settings.save_folder.filter(|f| is_absolute(f));
+        if !valid_port(settings.iphone_port) {
+            settings.iphone_port = DEFAULT_PORT;
+        }
         settings
     }
 
@@ -91,6 +102,9 @@ impl AppSettings {
     pub fn validated(mut self) -> Result<Self, String> {
         if !SCALES.contains(&self.image_scale) {
             return Err("Pick an image size of 100%, 75% or 50%.".into());
+        }
+        if !valid_port(self.iphone_port) {
+            return Err("Pick an iPhone port from 1024 to 65535.".into());
         }
         let folders = self
             .custom_folders
@@ -276,7 +290,8 @@ mod tests {
             json!({
                 "keepCopies": true, "saveFolder": null, "sound": true, "notifications": true,
                 "startWithWindows": false, "imageScale": 100, "customFolders": [],
-                "wifiReminder": true, "setupDone": false, "checkUpdates": true
+                "wifiReminder": true, "setupDone": false, "checkUpdates": true,
+                "iphoneReceiver": false, "iphonePort": 47800
             })
         );
     }
@@ -308,11 +323,24 @@ mod tests {
         assert!(s.check_updates);
         let s = AppSettings::from_json(Some(json!({ "checkUpdates": false })));
         assert!(!s.check_updates);
+        // A file from before iPhone support: the receiver stays off.
+        assert!(!s.iphone_receiver);
+        assert_eq!(s.iphone_port, 47800);
+        let s = AppSettings::from_json(Some(json!({ "iphoneReceiver": true, "iphonePort": 80 })));
+        assert!(s.iphone_receiver);
+        assert_eq!(s.iphone_port, 47800);
+        let s = AppSettings::from_json(Some(json!({ "iphonePort": 50000 })));
+        assert_eq!(s.iphone_port, 50000);
     }
 
     #[test]
     fn validation() {
         let base = AppSettings::default();
+        let bad_port = AppSettings {
+            iphone_port: 443,
+            ..base.clone()
+        };
+        assert!(bad_port.validated().unwrap_err().contains("1024"));
         let bad_scale = AppSettings {
             image_scale: 60,
             ..base.clone()
@@ -398,6 +426,8 @@ mod tests {
             wifi_reminder: false,
             setup_done: true,
             check_updates: false,
+            iphone_receiver: true,
+            iphone_port: 47900,
         };
         assert_eq!(first.update(changed.clone()).unwrap(), changed);
 

@@ -221,6 +221,11 @@ pub struct IphoneReceiver<D, J> {
     store: J,
     info: PingInfo,
     running: tokio::sync::Mutex<Option<Running<D>>>,
+    /// What Settings asks for: on or off, and the port. Set at once by
+    /// [`IphoneReceiver::want`]; [`IphoneReceiver::sync`] catches up, so
+    /// quick toggles end in the last state asked for, whatever order the
+    /// background tasks run in.
+    wanted: Mutex<(bool, u16)>,
     status: Arc<Mutex<IphoneStatus>>,
     listener: StatusListener,
 }
@@ -254,6 +259,7 @@ impl<D: Deliver + Clone, J: JsonStore> IphoneReceiver<D, J> {
             store,
             info,
             running: tokio::sync::Mutex::new(None),
+            wanted: Mutex::new((false, DEFAULT_PORT)),
             status: Arc::new(Mutex::new(IphoneStatus::off(DEFAULT_PORT))),
             listener: Arc::new(listener),
         }
@@ -294,10 +300,22 @@ impl<D: Deliver + Clone, J: JsonStore> IphoneReceiver<D, J> {
         Ok(t)
     }
 
+    /// Records what Settings asks for; [`IphoneReceiver::sync`] does it.
+    pub fn want(&self, enabled: bool, port: u16) {
+        *self.wanted.lock().unwrap_or_else(|e| e.into_inner()) = (enabled, port);
+    }
+
     /// Turns the receiver on (listening on `port`, or the next free one) or
     /// off. Restarts it when the port changes.
     pub async fn apply(&self, enabled: bool, port: u16) -> IphoneStatus {
+        self.want(enabled, port);
+        self.sync().await
+    }
+
+    /// Brings the server in line with the last [`IphoneReceiver::want`].
+    pub async fn sync(&self) -> IphoneStatus {
         let mut running = self.running.lock().await;
+        let (enabled, port) = *self.wanted.lock().unwrap_or_else(|e| e.into_inner());
         if enabled
             && let Some(r) = running.as_ref()
             && r.requested == port
@@ -438,8 +456,9 @@ impl<D: Deliver + Clone, J: JsonStore> IphoneReceiver<D, J> {
         Ok(self.update(|s| s.last_contact = None))
     }
 
-    /// Stops the server (when quitting).
+    /// Stops the server for good (when quitting).
     pub async fn shutdown(&self) {
+        self.want(false, DEFAULT_PORT);
         if let Some(r) = self.running.lock().await.take() {
             stop(r).await;
         }
