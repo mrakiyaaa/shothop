@@ -1,10 +1,10 @@
-# ShotHop requirements (v1)
+# ShotHop requirements (v1, plus v1.1)
 
 Source: docs/AGENT_RUNBOOK.md Part D.
 
 ## Product
 
-ShotHop is a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+, Wi-Fi pairing on Android 11+). Every new screenshot on the phone lands on the Windows clipboard within about 2 seconds, ready for Ctrl+V into Excel. Free and open source (MIT). No accounts, no cloud, no telemetry. iPhone, macOS and Linux are out of scope for v1.
+ShotHop is a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+, Wi-Fi pairing on Android 11+). Every new screenshot on the phone lands on the Windows clipboard within about 2 seconds, ready for Ctrl+V into Excel. Free and open source (MIT). No accounts, no cloud, no telemetry. macOS and Linux are out of scope. From v1.1 an iPhone can send screenshots too, through an Apple Shortcut over the local Wi-Fi (no App Store app).
 
 ## Functional requirements
 
@@ -33,6 +33,8 @@ ShotHop is a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+
 | FR-21 | Update check via GitHub Releases with an in-app update banner; install after the user agrees | Should |
 | FR-22 | Export logs for bug reports | Should |
 | FR-23 | Remind to turn off Wireless debugging; end Wi-Fi sessions on exit | Should |
+| FR-24 | Receive screenshots from an iPhone via Shortcuts over local Wi-Fi (v1.1) | Should |
+| FR-25 | Pair an iPhone by QR code; reset pairing (v1.1) | Should |
 
 ## Non-functional requirements
 

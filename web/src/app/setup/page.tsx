@@ -5,7 +5,7 @@ import { brand } from "@/config/brand";
 export const metadata: Metadata = {
   title: "Setup guide",
   description:
-    "Set up ShotHop with a Samsung, Huawei or other Android phone, over USB or Wi-Fi: Developer options, USB debugging, Wireless debugging and pairing.",
+    "Set up ShotHop with a Samsung, Huawei or other Android phone, over USB or Wi-Fi, or with an iPhone through a Shortcut: Developer options, USB debugging, Wireless debugging, pairing and Back Tap.",
   alternates: { canonical: "/setup" },
 };
 
@@ -81,6 +81,17 @@ function Steps({ items }: { items: string[] }) {
 
 const sectionClass = "scroll-mt-6 space-y-4";
 
+const iphoneGuideUrl = `${brand.repo.url}/blob/master/docs/iphone-shortcut.md`;
+
+// Same steps as the app's iPhone panel (app/src/components/IphoneSetup.tsx).
+const iphoneSteps = [
+  "In ShotHop, open **Settings** and turn on **Receive from iPhone** (or choose **iPhone** in the setup wizard). Windows may ask whether ShotHop can use the network: allow **Private networks**.",
+  "Open ShotHop’s **iPhone** panel. Scan the first QR code with the iPhone camera and tap **Add Shortcut** to install **Send to ShotHop**.",
+  "Run the shortcut once from the Shortcuts app and scan the second QR code, the pairing code. When the iPhone asks to find devices on your local network, tap **Allow**.",
+  "On the iPhone, open **Settings > Accessibility > Touch > Back Tap > Double Tap** and pick **Send to ShotHop**.",
+  "Double-tap the back of the iPhone. The shortcut takes a screenshot and sends it to ShotHop, which copies it to the clipboard. Press **Ctrl+V** on the PC.",
+];
+
 export default function SetupPage() {
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 leading-relaxed sm:px-6">
@@ -116,6 +127,11 @@ export default function SetupPage() {
           <li>
             <a href="#screenshot" className="underline underline-offset-4">
               4. Take a screenshot
+            </a>
+          </li>
+          <li>
+            <a href="#iphone" className="underline underline-offset-4">
+              iPhone (new in 1.1)
             </a>
           </li>
           <li>
@@ -239,6 +255,30 @@ export default function SetupPage() {
           </p>
         </section>
 
+        <section id="iphone" aria-labelledby="iphone-title" className={sectionClass}>
+          <h2 id="iphone-title" className="text-2xl font-bold tracking-tight">
+            iPhone{" "}
+            <span className="ml-1 rounded-full bg-brand px-2 py-0.5 align-middle text-sm font-medium text-brand-foreground">
+              New in 1.1
+            </span>
+          </h2>
+          <p>
+            From ShotHop 1.1 an iPhone can send screenshots too. Apple doesn’t let a PC read an
+            iPhone’s photos the way Android allows, so a free Shortcut on the iPhone sends each
+            screenshot to ShotHop over your Wi-Fi instead. The iPhone and the PC must be on the same
+            network. Nothing goes through the internet.
+          </p>
+          <Steps items={iphoneSteps} />
+          <p className="text-muted-foreground">
+            The status card then shows “Last received” with the time and your iPhone’s name. Want to
+            build the shortcut yourself? Follow the{" "}
+            <a href={iphoneGuideUrl} className="text-brand underline underline-offset-4">
+              Send to ShotHop recipe
+            </a>
+            .
+          </p>
+        </section>
+
         <section
           id="troubleshooting"
           aria-labelledby="troubleshooting-title"
@@ -270,6 +310,16 @@ export default function SetupPage() {
               <dd className="text-muted-foreground">
                 Those networks often block devices from talking to each other. Turn on your phone’s
                 hotspot and connect the PC to it, or use USB.
+              </dd>
+            </div>
+            <div>
+              <dt className="font-semibold">My iPhone doesn’t send screenshots</dt>
+              <dd className="text-muted-foreground">
+                Check Receive from iPhone is on and both are on the same Wi-Fi; on office, school or
+                hotel Wi-Fi, use your iPhone’s Personal Hotspot instead. Allow ShotHop on private
+                networks in Windows Firewall, and turn on Shortcuts in the iPhone’s Settings &gt;
+                Privacy &amp; Security &gt; Local Network. If the shortcut says to pair again, scan
+                the pairing code in ShotHop’s iPhone panel once more.
               </dd>
             </div>
             <div>

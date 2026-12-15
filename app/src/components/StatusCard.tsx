@@ -2,7 +2,15 @@ import { CircleAlert, Smartphone, Usb, Wifi, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { type ConnectionState, type DeviceStatus, deviceName, transportLabel } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import {
+  type ConnectionState,
+  type DeviceStatus,
+  type IphoneStatus,
+  deviceName,
+  transportLabel,
+} from "@/lib/api";
+import { iphoneSummary } from "@/lib/iphone";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<ConnectionState | "loading", string> = {
@@ -33,10 +41,16 @@ function title(status: DeviceStatus): string {
 export function StatusCard({
   status,
   children,
+  iphone,
+  onIphone,
 }: {
   status: DeviceStatus | null;
   /** Buttons shown under the message (connect, disconnect). */
   children?: ReactNode;
+  /** The iPhone receiver; the iPhone line shows when given. */
+  iphone?: IphoneStatus | null;
+  /** Opens the iPhone setup panel. */
+  onIphone?: () => void;
 }) {
   const state = status?.state ?? "loading";
   const active = status?.active ?? null;
@@ -80,6 +94,22 @@ export function StatusCard({
             {status ? status.message : "Looking for your phone..."}
           </p>
           {children && <div className="flex flex-wrap gap-2 pt-1">{children}</div>}
+          {iphone !== undefined && (
+            <div
+              className="flex items-start gap-2 border-t pt-2 text-sm"
+              data-testid="iphone-line"
+              data-state={iphone?.state ?? "loading"}
+            >
+              <p className={cn("min-w-0 flex-1", iphone?.state === "error" && "text-destructive")}>
+                <span className="font-medium">iPhone:</span> {iphoneSummary(iphone)}
+              </p>
+              {onIphone && (
+                <Button variant="link" size="sm" className="h-auto px-0" onClick={onIphone}>
+                  {iphone?.state === "listening" ? "iPhone setup" : "Set up iPhone"}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       </CardContent>
     </Card>

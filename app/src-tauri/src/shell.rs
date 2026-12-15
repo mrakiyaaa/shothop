@@ -14,7 +14,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
 use tauri_plugin_store::StoreExt;
 
-use crate::commands::{AppPipeline, AppUpdates, AppWifi};
+use crate::commands::{AppIphone, AppPipeline, AppUpdates, AppWifi};
 use crate::notify::Notifier;
 use crate::reminder::{WIFI_REMINDER_EVENT, WifiReminder};
 use crate::screenshot::save::default_save_dir;
@@ -49,6 +49,15 @@ impl<R: Runtime> TauriJsonStore<R> {
             app,
             file: SETTINGS_FILE,
             key: SETTINGS_KEY,
+        }
+    }
+
+    /// The iPhone pairing token (`iphone.json`).
+    pub fn iphone(app: AppHandle<R>) -> Self {
+        Self {
+            app,
+            file: crate::iphone::IPHONE_STORE_FILE,
+            key: crate::iphone::IPHONE_STORE_KEY,
         }
     }
 
@@ -89,6 +98,11 @@ pub fn apply_settings(app: &AppHandle, settings: &AppSettings) {
     }
     if let Some(updates) = app.try_state::<AppUpdates>() {
         updates.set_auto_check(settings.check_updates);
+    }
+    if let Some(iphone) = app.try_state::<AppIphone>() {
+        let iphone = iphone.inner().clone();
+        iphone.want(settings.iphone_receiver, settings.iphone_port);
+        tauri::async_runtime::spawn(async move { iphone.sync().await });
     }
 }
 

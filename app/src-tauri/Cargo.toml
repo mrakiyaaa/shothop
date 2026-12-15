@@ -44,7 +44,7 @@ tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 tempfile = "3.27.0"
@@ -62,6 +62,13 @@ tauri-plugin-log = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 os_info = { version = "3.15.0", default-features = false }
 tauri-plugin-updater = "2"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+socket2 = "0.6"
+if-addrs = "0.16.0"
+gethostname = "1"
+time = { version = "0.3", features = ["local-offset"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }

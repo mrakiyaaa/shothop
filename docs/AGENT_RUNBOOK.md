@@ -6,6 +6,7 @@ This file is the single source of instructions for building ShotHop from the Pha
 - Owner: Akila Lakshitha (personal open-source project). App identifier: `com.lakshitha.shothop`.
 - Repo layout: `app/` (Tauri 2 + React + TypeScript), `web/` (Next.js landing page, deployed on Vercel), `docs/`, `scripts/`.
 - Plan change (after Phase 7): **Phase 7.1 adds an in-app update banner**, and the landing page moved from Astro in `site/` (GitHub Pages) to **Next.js in `web/` (Vercel)**. Phase 8 removes `site/` and builds `web/`. Phases 1–7 are unchanged.
+- Plan change (after v1.0): **Phase 11 adds receiving screenshots from an iPhone** (Apple Shortcut over the local Wi-Fi) for v1.1.
 
 ---
 
@@ -178,6 +179,8 @@ pnpm --filter app tauri build --debug --no-bundle
 pnpm --filter web lint && pnpm --filter web build   # before Phase 8 replaces site/: pnpm --filter site build
 # From Phase 3 on, when a phone is connected (adb devices shows "device"):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1
+# From Phase 11 on (Windows; no phone needed, uses the real clipboard):
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-iphone-sim.ps1
 ```
 
 A phase is **DONE** only when every gate passes, CI is green, its "Done when" checks pass, and the PR is merged.
@@ -466,13 +469,49 @@ Goal: when a new version is published on GitHub Releases, every installed copy o
    - **Human launch checklist:** review the draft release, make the repo public (`gh repo edit --visibility public --accept-visibility-change-consequences`), publish the release, connect the repo to Vercel following `docs/deploying-web.md`, add the custom domain, and post the landing page link.
 5. Set `RUN: COMPLETE` in `docs/PROGRESS.md`, commit and push through the normal PR.
 
+### Phase 11: Receive from iPhone (FR-24, FR-25), v1.1
+
+Goal: an iPhone sends screenshots to ShotHop over the local Wi-Fi with an Apple Shortcut (no App Store app). Each received image goes through the existing pipeline (clipboard, saved copy, history, notification), exactly like Android. Android and iPhone work at the same time.
+
+Before starting: sync as in B4 (`develop` must contain `master`). Merge the PR with `gh pr merge --merge`, never squash. Don't bump the version or tag a release; the human releases 1.1.0 after testing on an iPhone.
+
+**Receiver (Rust core)**
+- `IphoneSource` implements `ScreenshotSource` (push-based: received images wait in an inbox until the pipeline pulls them).
+- A small HTTP server, off by default, turned on by Settings > "Receive from iPhone". Port 47800 (configurable); if it's busy, use the next free port and show the real one.
+- `GET /v1/ping` (app name, version, PC name) and `POST /v1/screenshots` (raw PNG or JPEG body, or multipart with one image). Both need `Authorization: Bearer <token>`, compared in constant time.
+- Token: 32 random bytes in `tauri-plugin-store`. Settings > "Reset iPhone pairing" makes a new one; old phones must pair again.
+- Limits: only private and link-local peers (10/8, 172.16/12, 192.168/16, 169.254/16, IPv6 ULA and link-local); 25 MB at most; at most 2 uploads per second; other content types get a clear JSON error (HEIC senders are told to convert to PNG). No CORS. Never log image data or the token.
+- Responses: `{ ok, ms }` on success; 401 `{ error: "pair_again" }` for a bad token.
+- Discovery: the pairing data holds `<hostname>.local` and the PC's current private IPv4 addresses. Advertise `_shothop._tcp` over mDNS only if it's reliable on Windows; record findings in `docs/device-notes.md`.
+
+**Pairing and setup UI**
+- An "iPhone" setup panel, reachable from the main window and as the wizard's third choice next to USB and Wi-Fi.
+- QR 1: the shortcut's iCloud link from the config value `iphoneShortcutUrl`; when it's empty, "Shortcut link not set yet" and the recipe link instead.
+- QR 2: the pairing payload `{"v":1,"name":"<PC name>","h":"<hostname>.local","ip":["192.168.x.x"],"p":47800,"t":"<token>"}`.
+- Steps: scan QR 1, scan QR 2 when the shortcut asks, turn on Back Tap (Settings > Accessibility > Touch > Back Tap > Double Tap > Send to ShotHop).
+- The status card shows the iPhone state: off, waiting, "last received <time> from <phone name>".
+- Troubleshooting: same Wi-Fi; networks that block device-to-device traffic (use the phone's hotspot); the Windows Firewall prompt (allow on private networks; company laptops may need an admin); the iPhone's Local Network permission for Shortcuts.
+
+**Shortcut recipe:** `docs/iphone-shortcut.md`, the exact actions to build once on an iPhone and share as an iCloud link (Share sheet input or its own screenshot; config in Files `Shortcuts/ShotHop/config.json` or scan QR 2; convert to PNG; POST to `http://<h>:<p>/v1/screenshots`, then each saved IP; on 401 `pair_again` delete the config and scan again; a short notification).
+
+**Website:** an iPhone section in the Setup guide and the features list, marked "new in 1.1".
+
+**Tests (no iPhone needed)**
+- Rust: auth (good, bad, missing), constant-time compare, size limit, content types, rate limit, private-address filter, port fallback, 401 `pair_again`, token reset, handoff into the pipeline; an integration test that POSTs a real PNG and checks the pipeline copied it.
+- `scripts/e2e-iphone-sim.ps1`: receiver on with a test token, a PNG sent the way the shortcut sends it (`Invoke-WebRequest`), an image of the same size on the clipboard, latency measured, cleaned up. Part of the gates on Windows.
+- UI: setup panel with and without `iphoneShortcutUrl`, QR payload contents, status states, reset pairing. Web: Playwright check of the iPhone section.
+
+**Bug sweep (B7), security focus:** nothing reachable from outside the local network, no token in logs or in the UI after pairing, the server fully stops when the toggle is off.
+
+**Done when:** all of the above pass, plus the gates and CI. Device checks on a real iPhone go to "Needs a human check".
+
 ---
 
 ## Part D: Requirements summary
 
 Use this to write `docs/requirements.md` if it's missing. If it exists, it takes priority over this summary.
 
-**Product:** ShotHop, a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+, Wi-Fi pairing on Android 11+). Every new screenshot on the phone lands on the Windows clipboard within about 2 seconds, ready for Ctrl+V into Excel. Free and open source (MIT). No accounts, no cloud, no telemetry. iPhone, macOS and Linux are out of scope for v1.
+**Product:** ShotHop, a Windows 10/11 tray app. Connect an Android phone (USB on Android 8+, Wi-Fi pairing on Android 11+). Every new screenshot on the phone lands on the Windows clipboard within about 2 seconds, ready for Ctrl+V into Excel. Free and open source (MIT). No accounts, no cloud, no telemetry. macOS and Linux are out of scope. iPhones send screenshots through an Apple Shortcut over the local Wi-Fi from v1.1 (Phase 11).
 
 **Functional requirements**
 
@@ -501,6 +540,8 @@ Use this to write `docs/requirements.md` if it's missing. If it exists, it takes
 | FR-21 | Update check via GitHub Releases with an in-app update banner; install after the user agrees | Should |
 | FR-22 | Export logs for bug reports | Should |
 | FR-23 | Remind to turn off Wireless debugging; end Wi-Fi sessions on exit | Should |
+| FR-24 | Receive screenshots from an iPhone via Shortcuts over local Wi-Fi (v1.1) | Should |
+| FR-25 | Pair an iPhone by QR code; reset pairing (v1.1) | Should |
 
 **Non-functional requirements**
 

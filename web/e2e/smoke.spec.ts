@@ -39,8 +39,12 @@ for (const path of pages) {
     for (const href of internal) {
       const [target, hash] = href.split("#");
       if (target) {
-        const res = await request.get(target);
-        expect(res.status(), href).toBe(200);
+        // Don't follow redirects: /download and /download/portable point at multi-MB release
+        // assets (checked with HEAD in their own tests), and downloading them hit the timeout.
+        const res = await request.get(target, { maxRedirects: 0 });
+        const redirect = res.status() >= 300 && res.status() < 400;
+        expect(redirect ? 200 : res.status(), href).toBe(200);
+        if (redirect) expect(res.headers()["location"], href).toMatch(/^https:\/\//);
       }
       if (hash) {
         // Fragment links must point at an element on the target page.
@@ -118,6 +122,25 @@ test("the setup guide covers Samsung, Huawei and other phones over USB and Wi-Fi
   for (const id of ["samsung", "huawei", "other", "usb", "wifi"]) {
     await expect(page.locator(`[id="${id}"]`)).toHaveCount(1);
   }
+});
+
+test("the iPhone section renders in the setup guide and the features list", async ({ page }) => {
+  await page.goto("/setup");
+  const section = page.locator("section#iphone");
+  await expect(section.getByRole("heading", { name: /iPhone/ })).toBeVisible();
+  await expect(section.getByText("New in 1.1")).toBeVisible();
+  await expect(section.getByText(/Back Tap > Double Tap/)).toBeVisible();
+  await expect(section.getByRole("link", { name: "Send to ShotHop recipe" })).toHaveAttribute(
+    "href",
+    "https://github.com/mrakiyaaa/shothop/blob/master/docs/iphone-shortcut.md",
+  );
+  await page.getByRole("link", { name: "iPhone (new in 1.1)" }).click();
+  await expect(page).toHaveURL(/#iphone$/);
+
+  await page.goto("/");
+  const card = page.getByRole("heading", { name: /iPhone too/ });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("New in 1.1");
 });
 
 test("the FAQ opens with the keyboard", async ({ page }) => {

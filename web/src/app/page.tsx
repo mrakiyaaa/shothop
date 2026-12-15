@@ -8,6 +8,7 @@ import {
   Lock,
   Package,
   RefreshCw,
+  Send,
   Smartphone,
   Wifi,
 } from "lucide-react";
@@ -37,7 +38,15 @@ const steps = [
   },
 ] as const;
 
-const features = [
+interface Feature {
+  icon: typeof Cable;
+  title: string;
+  text: string;
+  /** Marks a feature added after 1.0. */
+  since?: string;
+}
+
+const features: readonly Feature[] = [
   {
     icon: Cable,
     title: "USB or Wi-Fi",
@@ -52,6 +61,12 @@ const features = [
     icon: Smartphone,
     title: "Samsung, Huawei and more",
     text: "Watches each brand's screenshot folders, and you can add your own.",
+  },
+  {
+    icon: Send,
+    title: "iPhone too",
+    text: "Double-tap the back of your iPhone and a free Shortcut sends the screenshot to ShotHop over your Wi-Fi.",
+    since: "1.1",
   },
   {
     icon: FolderDown,
@@ -83,7 +98,7 @@ const features = [
     title: "Nothing else to install",
     text: "Android's adb tool is built in. A per-user installer that needs no admin rights, or a portable zip.",
   },
-] as const;
+];
 
 export default async function Home() {
   const download = await getDownload();
@@ -144,13 +159,20 @@ export default async function Home() {
           Features
         </h2>
         <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {features.map(({ icon: Icon, title, text }) => (
+          {features.map(({ icon: Icon, title, text, since }) => (
             <li key={title}>
               <Card className="h-full">
                 <CardHeader>
                   <Icon aria-hidden="true" className="size-5 text-brand" />
                   <CardTitle>
-                    <h3>{title}</h3>
+                    <h3>
+                      {title}
+                      {since ? (
+                        <span className="ml-2 rounded-full bg-brand px-2 py-0.5 align-middle text-xs font-medium text-brand-foreground">
+                          New in {since}
+                        </span>
+                      ) : null}
+                    </h3>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-muted-foreground">{text}</CardContent>

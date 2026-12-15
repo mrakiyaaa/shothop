@@ -1,7 +1,8 @@
-//! ShotHop core: copies new Android screenshots to the Windows clipboard.
+//! ShotHop core: copies new Android and iPhone screenshots to the Windows clipboard.
 
 pub mod adb;
 mod commands;
+pub mod iphone;
 pub mod logging;
 pub mod notify;
 pub mod privacy;
@@ -22,6 +23,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 use adb::manager::{POLL_INTERVAL, STATUS_EVENT};
 use adb::{Adb, DeviceManager, DeviceState, SidecarRunner};
+use iphone::{IPHONE_STATUS_EVENT, IphoneReceiver, PingInfo, PipelineDelivery};
 use notify::Notifier;
 use reminder::WifiReminder;
 use screenshot::save::default_save_dir;
@@ -146,6 +148,23 @@ pub fn run() {
                 },
             ));
             let emitter = handle.clone();
+            let iphone: commands::AppIphone = Arc::new(IphoneReceiver::new(
+                PipelineDelivery::new(pipeline.clone()),
+                TauriJsonStore::iphone(handle.clone()),
+                PingInfo {
+                    app: "ShotHop".into(),
+                    version: handle.package_info().version.to_string(),
+                    pc_name: iphone::net::pc_name(),
+                },
+                move |status| {
+                    if let Err(e) = emitter.emit(IPHONE_STATUS_EVENT, status) {
+                        eprintln!("ShotHop could not send the iPhone status to the window: {e}");
+                    }
+                },
+            ));
+            // Off by default; on only if the user turned it on.
+            iphone.want(current.iphone_receiver, current.iphone_port);
+            let emitter = handle.clone();
             let announcer = notifier.clone();
             let updates: commands::AppUpdates = Arc::new(
                 UpdateManager::new(
@@ -176,6 +195,7 @@ pub fn run() {
             app.manage(devices.clone());
             app.manage(pipeline.clone());
             app.manage(wifi.clone());
+            app.manage(iphone.clone());
             let tray = AppTray::build(&handle)?;
             app.manage(tray);
             // Started by Windows at sign-in: stay in the tray.
@@ -189,6 +209,7 @@ pub fn run() {
             tauri::async_runtime::spawn(
                 async move { updates.run(FIRST_CHECK_DELAY, CLOCK_TICK).await },
             );
+            tauri::async_runtime::spawn(async move { iphone.sync().await });
             // Shows in the log that the bundled adb runs from where ShotHop is installed.
             tauri::async_runtime::spawn(async move {
                 match version_check.version().await {
@@ -245,6 +266,11 @@ pub fn run() {
             commands::skip_update,
             commands::open_release_notes,
             commands::take_shell_requests,
+            commands::get_iphone_status,
+            commands::get_iphone_pairing,
+            commands::reset_iphone_pairing,
+            commands::qr_code_svg,
+            commands::open_iphone_guide,
         ])
         .build(tauri::generate_context!());
     let app = match app {
@@ -304,6 +330,16 @@ pub(crate) async fn stop_core(handle: tauri::AppHandle) {
     let wifi = handle
         .try_state::<commands::AppWifi>()
         .map(|w| w.inner().clone());
+    // Stop listening for iPhones first, so no upload starts while quitting.
+    if let Some(iphone) = handle
+        .try_state::<commands::AppIphone>()
+        .map(|i| i.inner().clone())
+        && tokio::time::timeout(SHUTDOWN_TIMEOUT, iphone.shutdown())
+            .await
+            .is_err()
+    {
+        eprintln!("ShotHop stopped waiting for the iPhone receiver before quitting");
+    }
     // Let a copy in progress finish, and start no new adb calls.
     if let Some(pipeline) = pipeline {
         if tokio::time::timeout(SHUTDOWN_TIMEOUT, pipeline.stop())

@@ -1,6 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { type LogExportView, SettingsScreen, type UpdatesView } from "./SettingsScreen";
+import {
+  type IphoneSettingsView,
+  type LogExportView,
+  SettingsScreen,
+  type UpdatesView,
+} from "./SettingsScreen";
 import type { SettingsView, UpdateStatus } from "@/lib/api";
 import { appSettings, settingsView } from "@/test/fixtures";
 
@@ -11,9 +16,12 @@ function setup(
     saving?: boolean;
     logExport?: Partial<LogExportView>;
     updates?: Partial<UpdatesView>;
+    iphone?: Partial<IphoneSettingsView>;
     focus?: "about";
   } = {},
 ) {
+  const onIphoneSetup = vi.fn();
+  const onIphoneReset = vi.fn();
   const onCheck = vi.fn();
   const onUpdate = vi.fn();
   const onRestart = vi.fn();
@@ -47,10 +55,21 @@ function setup(
         onOpenPage,
         ...extra.updates,
       }}
+      iphone={{
+        summary: "Off",
+        actualPort: null,
+        resetting: false,
+        error: null,
+        onSetup: onIphoneSetup,
+        onReset: onIphoneReset,
+        ...extra.iphone,
+      }}
       focus={extra.focus}
     />,
   );
   return {
+    onIphoneSetup,
+    onIphoneReset,
     onSave,
     onChooseFolder,
     onBack,
@@ -274,5 +293,57 @@ describe("SettingsScreen", () => {
     cleanup();
     setup(settingsView(), { logExport: { error: "Couldn't write the zip file." } });
     expect(screen.getByTestId("logs-error")).toHaveTextContent("Couldn't write the zip file.");
+  });
+});
+
+describe("SettingsScreen: iPhone", () => {
+  it("turns receiving from iPhone on and off", () => {
+    const { onSave } = setup();
+    fireEvent.click(screen.getByRole("switch", { name: "Receive from iPhone" }));
+    expect(onSave).toHaveBeenCalledWith(appSettings({ iphoneReceiver: true }));
+    cleanup();
+    const second = setup(settingsView({ iphoneReceiver: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Receive from iPhone" }));
+    expect(second.onSave).toHaveBeenCalledWith(appSettings({ iphoneReceiver: false }));
+  });
+
+  it("shows the receiver's state", () => {
+    setup(settingsView({ iphoneReceiver: true }), {
+      iphone: { summary: "Waiting for a screenshot (port 47801)", actualPort: 47801 },
+    });
+    expect(screen.getByTestId("iphone-summary")).toHaveTextContent("port 47801");
+    expect(screen.getByText(/next free port if 47800 is busy \(now 47801\)/)).toBeInTheDocument();
+  });
+
+  it("saves a valid port and refuses others", () => {
+    const { onSave } = setup();
+    const input = screen.getByLabelText("Port");
+    const save = screen.getByRole("button", { name: "Save port" });
+    expect(save).toBeDisabled();
+    for (const bad of ["80", "70000", "abc", ""]) {
+      fireEvent.change(input, { target: { value: bad } });
+      expect(save).toBeDisabled();
+      expect(screen.getByText("Pick a port from 1024 to 65535.")).toBeInTheDocument();
+    }
+    fireEvent.change(input, { target: { value: "47900" } });
+    fireEvent.click(save);
+    expect(onSave).toHaveBeenCalledWith(appSettings({ iphonePort: 47900 }));
+  });
+
+  it("opens iPhone setup and resets pairing after confirming", () => {
+    const { onIphoneSetup, onIphoneReset } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Set up iPhone..." }));
+    expect(onIphoneSetup).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Reset iPhone pairing..." }));
+    expect(onIphoneReset).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset pairing" }));
+    expect(onIphoneReset).toHaveBeenCalledOnce();
+  });
+
+  it("shows a failed reset", () => {
+    setup(settingsView(), { iphone: { error: "Couldn't save the iPhone pairing." } });
+    expect(screen.getByTestId("iphone-settings-error")).toHaveTextContent(
+      "Couldn't save the iPhone pairing.",
+    );
   });
 });

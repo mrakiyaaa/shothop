@@ -1,6 +1,6 @@
 # ShotHop build progress
-RUN: COMPLETE
-CURRENT: none
+RUN: ACTIVE
+CURRENT: Phase 11
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -17,6 +17,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 8 Landing page (Next.js) | DONE | #9 | 2026-12-13 | Gates pass locally and in CI (CI also builds `web/` and runs the 28 Playwright smoke tests on the runner's Chrome). `site/` removed from git. Next.js 16.5 in `web/` (Cache Components; every route static, `/` and `/changelog` ISR 1 h from one GitHub Releases API call, optional `GITHUB_TOKEN`); Home, Setup guide, Privacy, Changelog; download button picks `*_x64-setup.exe` (stable first, else beta; drafts dropped) or falls back to the Releases page (the live state today: only a draft exists). Vitest 53, Playwright 28. Lighthouse Home/Setup, mobile + desktop, light + dark: 100/100/100/100. `web` lint runs `next typegen` first (route types are generated). Not deployed: Vercel is a human step (`docs/deploying-web.md`). |
 | 9 Hardening | DONE | #10 | 2026-12-13 | Gates pass locally and in CI. Memory fix: closing the window destroys it (WebView2 gone) and opening recreates it (~350 ms); idle in tray (simulated phone, release) 34.4 MB working set / 5.5 MB private / 0.06% CPU for ShotHop and all child processes (was 393 MB / 106 MB). Soak 10,000 shots with random disconnects: 0 missed, 0 duplicates, heap +0.25%. Fault injection (adb crash mid-pull, adb missing, busy clipboard, disk full, corrupt/huge image) all give clear messages and recover. Bugs fixed: busy clipboard could leave an older screenshot on the clipboard; baseline grew for ever. `docs/test-plan.md` added. No open high-severity bugs. Device tests not run (no phone). |
 | 10 v1.0 release candidate | DONE | #11, #12 | 2026-12-13 | Version 1.0.0 published as the latest stable release. Stable-name installer and portable download assets are attached with checksums; versioned assets and updater files remain unchanged. 1.0.0 installer not install-tested; no device tests. |
+| 11 Receive from iPhone | IN PROGRESS | | | |
 
 ## Needs a human check
 - No phone was connected at the start of the run, so all device tests (Phases 2–5, 10) are unverified on real hardware.
@@ -67,6 +68,14 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 9: run a 100-shot session on a real phone: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 -Iterations 100 -Release`.
 - Phase 9: under a Windows account whose name has spaces or non-English letters (for example "Jörg Müller"), install ShotHop and copy a screenshot (automated tests cover the folders and adb's install path, not a real account or `adb pull` to such a path).
 - Phase 9: on Windows 10, run the main flows (install, connect, copy, tray, update banner); only Windows 11 was tested.
+- Phase 11: build the **Send to ShotHop** shortcut on the iPhone 14 Pro from `docs/iphone-shortcut.md`, share it with **Copy iCloud Link**, paste the link into `iphoneShortcutUrl` in `app/src/config/iphone.ts`, and check QR 1 in ShotHop's iPhone panel installs it. Until then the panel shows "Shortcut link not set yet".
+- Phase 11: turn on Receive from iPhone; when Windows Firewall asks, allow ShotHop on **Private networks** (and check nothing is allowed on Public).
+- Phase 11: run the shortcut once and scan the pairing code; allow the iPhone's **Local Network** prompt for Shortcuts. Check the pairing code hides in ShotHop after the first contact.
+- Phase 11: set **Settings > Accessibility > Touch > Back Tap > Double Tap > Send to ShotHop** and check a double tap sends the screenshot (status card shows "Last received ... from <phone name>").
+- Phase 11: check whether the Shortcuts "running" banner appears in the screenshot. If it does, add **Wait 1 second** before **Take Screenshot** in the shortcut (and in `docs/iphone-shortcut.md`).
+- Phase 11: paste the received screenshot into Excel with Ctrl+V (real end-to-end), and note the double-tap-to-clipboard time.
+- Phase 11: check the phone name shown (iOS 16+ may report only "iPhone" for Device Details > Device Name), the `<hostname>.local` fallback when the saved IP is on another network, and that **Reset iPhone pairing** makes the old shortcut say to pair again (401 `pair_again`).
+- Phase 11: on office or hotel Wi-Fi that isolates clients, confirm the troubleshooting advice (iPhone Personal Hotspot) works.
 
 ## Blocked
 - (none)

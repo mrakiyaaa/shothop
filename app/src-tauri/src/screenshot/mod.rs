@@ -1,8 +1,9 @@
 //! The screenshot pipeline: watch the phone's screenshot folders, pull each
 //! new screenshot, put it on the Windows clipboard and keep a local copy.
 //!
-//! The phone side sits behind [`ScreenshotSource`] so another kind of phone
-//! (an iPhone in v2) can be added without touching the pipeline.
+//! The phone side sits behind [`ScreenshotSource`]. Android phones are
+//! watched through adb ([`AdbSource`]); an iPhone pushes each screenshot
+//! ([`crate::iphone::IphoneSource`], through [`Pipeline::deliver`]).
 
 pub mod adb_source;
 pub mod clipboard;
@@ -19,8 +20,9 @@ use std::path::Path;
 pub use adb_source::AdbSource;
 pub use clipboard::{ClipboardSink, SystemClipboard};
 pub use pipeline::{
-    COPIED_EVENT, ERROR_EVENT, HISTORY_LIMIT, Pipeline, PipelineConfig, PipelineErrorEvent,
-    PipelineEvent, PipelineStatus, STATUS_EVENT, ScreenshotCopied, WATCH_INTERVAL,
+    COPIED_EVENT, DeliverError, ERROR_EVENT, HISTORY_LIMIT, Pipeline, PipelineConfig,
+    PipelineErrorEvent, PipelineEvent, PipelineStatus, STATUS_EVENT, ScreenshotCopied,
+    WATCH_INTERVAL,
 };
 
 /// Folders Android phones save screenshots in: Pixel, Samsung and most

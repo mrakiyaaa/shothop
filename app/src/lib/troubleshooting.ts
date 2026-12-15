@@ -2,7 +2,7 @@
 import type { ConnectState } from "@/lib/wizard";
 
 export type TroubleTopic =
-  "not_found" | "unauthorized" | "wifi_blocked" | "harmonyos_next" | "not_copied";
+  "not_found" | "unauthorized" | "wifi_blocked" | "harmonyos_next" | "not_copied" | "iphone";
 
 export interface TroubleItem {
   id: TroubleTopic;
@@ -59,6 +59,18 @@ export const TROUBLESHOOTING: readonly TroubleItem[] = [
       "ShotHop copies screenshots taken **after** it connected, not older ones.",
       "ShotHop watches **Pictures/Screenshots**, **DCIM/Screenshots** and **Screenshots**. If your phone saves them elsewhere, add the folder in **Settings > Extra screenshot folders**.",
       "Keep the phone unlocked for a moment after taking the screenshot, so it finishes saving.",
+    ],
+  },
+  {
+    id: "iphone",
+    title: "My iPhone doesn't send screenshots",
+    steps: [
+      "The iPhone and this PC must be on the **same Wi-Fi** network. Turn off **Mobile data** for a moment if the shortcut says it can't connect.",
+      "Office, school, hotel and guest networks often stop devices from talking to each other. Turn on the iPhone's **Personal Hotspot**, connect this PC to it, and try again (the screenshots stay between the phone and the PC).",
+      "The first time ShotHop listens, **Windows Firewall** asks about it. Allow it on **private networks**, and make sure Windows calls your Wi-Fi a **Private** network. On a company laptop this may need an administrator.",
+      "On the iPhone, allow the **Local Network** prompt for Shortcuts, or turn it on in **Settings > Privacy & Security > Local Network > Shortcuts**.",
+      "Check **Receive from iPhone** is on in Settings, and copying isn't **paused**.",
+      "If the shortcut says to pair again, open **iPhone setup** in ShotHop and scan the pairing code once more.",
     ],
   },
 ];

@@ -22,6 +22,7 @@ import {
   pairWithCode,
   setupWifiWithCable,
   startQrPairing,
+  svgUrl,
 } from "@/lib/api";
 
 export type PairTab = "qr" | "code" | "cable";
@@ -34,11 +35,6 @@ interface PairDialogProps {
   /** The ready USB phone, for the cable-once setup. */
   usbPhone: Device | null;
   initialTab?: PairTab;
-}
-
-/** Turns an SVG document into an image URL. */
-function svgUrl(svg: string): string {
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 const BUSY_STATES = new Set(["waiting_for_scan", "pairing", "connecting"]);

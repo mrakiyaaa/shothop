@@ -2,8 +2,9 @@
 // component feeds it user actions and the core's status, and renders the state.
 import type { DeviceStatus, PipelineStatus, ScreenshotCopied } from "@/lib/api";
 
-export type WizardStep = "welcome" | "method" | "brand" | "phone" | "connect" | "test" | "done";
-export type WizardMethod = "usb" | "wifi";
+export type WizardStep =
+  "welcome" | "method" | "brand" | "phone" | "connect" | "iphone" | "test" | "done";
+export type WizardMethod = "usb" | "wifi" | "iphone";
 export type WizardBrand = "samsung" | "huawei" | "other";
 
 /** How far the connect step got. */
@@ -56,6 +57,7 @@ export type WizardAction =
   | { type: "retry" }
   | { type: "skipTest" };
 
+/** The steps for an Android phone (USB or Wi-Fi). */
 export const STEPS: readonly WizardStep[] = [
   "welcome",
   "method",
@@ -65,6 +67,14 @@ export const STEPS: readonly WizardStep[] = [
   "test",
   "done",
 ];
+
+/** The steps for an iPhone: its setup panel replaces brand, phone and connect. */
+export const IPHONE_STEPS: readonly WizardStep[] = ["welcome", "method", "iphone", "test", "done"];
+
+/** The steps the wizard goes through for `method`. */
+export function stepsFor(method: WizardMethod | null): readonly WizardStep[] {
+  return method === "iphone" ? IPHONE_STEPS : STEPS;
+}
 
 export const initialWizardState: WizardState = {
   step: "welcome",
@@ -116,6 +126,7 @@ export function canGoNext(state: WizardState): boolean {
   switch (state.step) {
     case "welcome":
     case "phone":
+    case "iphone":
       return true;
     case "method":
       return state.method !== null;
@@ -131,14 +142,16 @@ export function canGoNext(state: WizardState): boolean {
 }
 
 /** The step before `step` (welcome has none). */
-export function previousStep(step: WizardStep): WizardStep {
-  const i = STEPS.indexOf(step);
-  return STEPS[Math.max(0, i - 1)] ?? "welcome";
+export function previousStep(step: WizardStep, method: WizardMethod | null = null): WizardStep {
+  const steps = stepsFor(method);
+  const i = steps.indexOf(step);
+  return steps[Math.max(0, i - 1)] ?? "welcome";
 }
 
-function nextStep(step: WizardStep): WizardStep {
-  const i = STEPS.indexOf(step);
-  return STEPS[Math.min(STEPS.length - 1, i + 1)] ?? "done";
+function nextStep(step: WizardStep, method: WizardMethod | null): WizardStep {
+  const steps = stepsFor(method);
+  const i = steps.indexOf(step);
+  return steps[Math.min(steps.length - 1, i + 1)] ?? "done";
 }
 
 /** Enters the test step: only a screenshot newer than now counts. */
@@ -158,12 +171,12 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
   switch (action.type) {
     case "next": {
       if (!canGoNext(state)) return state;
-      const to = nextStep(state.step);
+      const to = nextStep(state.step, state.method);
       return to === "test" ? startTest(state) : { ...state, step: to };
     }
     case "back": {
       if (state.step === "welcome") return state;
-      const to = previousStep(state.step);
+      const to = previousStep(state.step, state.method);
       if (to !== "test") return { ...state, step: to };
       // Back from Done: a test screenshot that worked still counts.
       return state.copied ? { ...state, step: "test", testSkipped: false } : startTest(state);
@@ -172,7 +185,8 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       const connect = connectStateFor(state.device, action.method);
       const next = { ...state, method: action.method, connect };
       // On the connect step this just switches the method; otherwise go on.
-      return state.step === "method" ? { ...next, step: "brand" } : next;
+      if (state.step !== "method") return next;
+      return { ...next, step: action.method === "iphone" ? "iphone" : "brand" };
     }
     case "chooseBrand":
       return { ...state, brand: action.brand, step: "phone" };

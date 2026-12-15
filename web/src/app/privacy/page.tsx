@@ -52,10 +52,13 @@ export default function PrivacyPage() {
 
       <h2 className="mt-12 text-2xl font-bold tracking-tight">Network use</h2>
       <p className="mt-4 text-muted-foreground">
-        ShotHop talks to your phone on your local network (only when you use Wi-Fi). The only
-        request it makes to the internet is the update check: it downloads a small file
-        (latest.json) from GitHub Releases at start-up and every few hours. You can turn this off in
-        Settings &gt; About. GitHub may log that request like any download; see{" "}
+        ShotHop talks to your phone on your local network (only when you use Wi-Fi). If you turn on
+        Receive from iPhone, it also listens for screenshots from your iPhone on your local network,
+        accepts only devices on private network addresses that hold your pairing code, and stops
+        listening when you turn it off. The only request it makes to the internet is the update
+        check: it downloads a small file (latest.json) from GitHub Releases at start-up and every
+        few hours. You can turn this off in Settings &gt; About. GitHub may log that request like
+        any download; see{" "}
         <a
           href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement"
           className="text-brand underline underline-offset-4"

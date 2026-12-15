@@ -8,7 +8,14 @@
 //! shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]
 //! shothop-dev wifi cable [--serial USB_SERIAL] [--adb PATH]
 //! shothop-dev wifi drop-test --address IP:PORT [--timeout SECS] [--adb PATH]
+//! shothop-dev iphone --token TOKEN [--port PORT] [--count N] [--timeout SECS]
+//!                    [--save-dir DIR]
 //! ```
+//!
+//! `iphone` turns on the iPhone receiver with the given pairing token and
+//! the real clipboard, prints `listening: PORT` once it listens, then
+//! `copied NAME WxH latency_ms=MS` for each screenshot received, and exits
+//! 0 after `--count` of them (1 by default) or 1 after `--timeout` (60 s).
 //!
 //! `wifi cable` runs the cable-once setup on the USB phone and prints
 //! `wifi-serial: IP:PORT`. `wifi drop-test` drops the Wi-Fi connection with
@@ -43,7 +50,8 @@ const USAGE: &str = "usage:
                     [--save-dir DIR | --no-save] [--folder PHONE_PATH]...
   shothop-dev simulate [--count N] [--width W] [--height H] [--memory-clipboard]
   shothop-dev wifi cable [--serial USB_SERIAL] [--adb PATH]
-  shothop-dev wifi drop-test --address IP:PORT [--timeout SECS] [--adb PATH]";
+  shothop-dev wifi drop-test --address IP:PORT [--timeout SECS] [--adb PATH]
+  shothop-dev iphone --token TOKEN [--port PORT] [--count N] [--timeout SECS] [--save-dir DIR]";
 
 #[derive(Debug, Default)]
 struct WatchArgs {
@@ -76,11 +84,21 @@ struct WifiArgs {
     adb: Option<PathBuf>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct IphoneArgs {
+    token: String,
+    port: u16,
+    count: u32,
+    timeout: Duration,
+    save_dir: Option<PathBuf>,
+}
+
 #[derive(Debug)]
 enum Cmd {
     Watch(WatchArgs),
     Simulate(SimulateArgs),
     Wifi(WifiArgs),
+    Iphone(IphoneArgs),
 }
 
 fn parse_args(args: &[String]) -> Result<Cmd, String> {
@@ -169,6 +187,43 @@ fn parse_args(args: &[String]) -> Result<Cmd, String> {
                 other => return Err(format!("unknown wifi action {other:?}")),
             };
             Ok(Cmd::Wifi(WifiArgs { action, adb }))
+        }
+        "iphone" => {
+            let mut token = None;
+            let mut port = shothop_lib::iphone::DEFAULT_PORT;
+            let mut count = 1;
+            let mut timeout = Duration::from_secs(60);
+            let mut save_dir = None;
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--token" => token = Some(value(flag, &mut it)?),
+                    "--port" => {
+                        let v = value(flag, &mut it)?;
+                        port = v
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|p| shothop_lib::iphone::valid_port(*p))
+                            .ok_or_else(|| format!("--port needs 1024 to 65535, not {v:?}"))?;
+                    }
+                    "--count" => count = number(flag, value(flag, &mut it)?)?,
+                    "--timeout" => {
+                        timeout = Duration::from_secs(number(flag, value(flag, &mut it)?)?.into());
+                    }
+                    "--save-dir" => save_dir = Some(value(flag, &mut it)?.into()),
+                    other => return Err(format!("unknown option {other:?}")),
+                }
+            }
+            let token = token.ok_or("iphone needs --token")?;
+            if !shothop_lib::iphone::token::is_valid(&token) {
+                return Err("--token must be 32 bytes as URL-safe base64 (43 characters)".into());
+            }
+            Ok(Cmd::Iphone(IphoneArgs {
+                token,
+                port,
+                count,
+                timeout,
+                save_dir,
+            }))
         }
         other => Err(format!("unknown command {other:?}")),
     }
@@ -562,6 +617,72 @@ async fn drop_test(
     code
 }
 
+/// Runs the iPhone receiver with the real clipboard until `count`
+/// screenshots arrived or `timeout` passed.
+async fn iphone(args: IphoneArgs) -> ExitCode {
+    use shothop_lib::iphone::{IphoneReceiver, IphoneState, PingInfo, PipelineDelivery};
+    use shothop_lib::settings::MemoryJsonStore;
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<PipelineEvent>();
+    let pipeline = Arc::new(Pipeline::new(
+        SimulatedSource::new(),
+        SystemClipboard,
+        PipelineConfig::new(args.save_dir),
+        move |e: &PipelineEvent| {
+            let _ = tx.send(e.clone());
+        },
+    ));
+    let receiver = IphoneReceiver::new(
+        PipelineDelivery::new(pipeline.clone()),
+        MemoryJsonStore::new(Some(serde_json::json!({ "token": args.token }))),
+        PingInfo {
+            app: "ShotHop".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            pc_name: shothop_lib::iphone::net::pc_name(),
+        },
+        |_| {},
+    );
+    let status = receiver.apply(true, args.port).await;
+    let Some(port) = status
+        .port
+        .filter(|_| status.state == IphoneState::Listening)
+    else {
+        eprintln!("error: {}", status.message);
+        return ExitCode::from(1);
+    };
+    println!("listening: {port}");
+
+    let mut copied = 0;
+    let deadline = tokio::time::Instant::now() + args.timeout;
+    let code = loop {
+        let event = match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(event)) => event,
+            Ok(None) => break ExitCode::from(1),
+            Err(_) => {
+                eprintln!("error: timed out after {} s", args.timeout.as_secs());
+                break ExitCode::from(1);
+            }
+        };
+        match event {
+            PipelineEvent::Copied(c) => {
+                println!(
+                    "copied {} {}x{} latency_ms={}",
+                    c.file, c.width, c.height, c.latency_ms
+                );
+                copied += 1;
+                if copied >= args.count {
+                    break ExitCode::SUCCESS;
+                }
+            }
+            PipelineEvent::Error(e) => eprintln!("pipeline error: {}", e.message),
+            _ => {}
+        }
+    };
+    // Close the port before exiting.
+    receiver.shutdown().await;
+    code
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     shothop_lib::logging::init();
@@ -570,6 +691,7 @@ async fn main() -> ExitCode {
         Ok(Cmd::Watch(w)) => watch(w).await,
         Ok(Cmd::Simulate(s)) => simulate(s).await,
         Ok(Cmd::Wifi(w)) => wifi(w).await,
+        Ok(Cmd::Iphone(i)) => iphone(i).await,
         Err(e) => {
             eprintln!("error: {e}\n{USAGE}");
             ExitCode::from(2)
@@ -647,6 +769,27 @@ mod tests {
         ] {
             assert!(parse_args(&args(bad)).is_err(), "{bad:?} should fail");
         }
+    }
+
+    #[test]
+    fn parses_iphone() {
+        let token = "A".repeat(42) + "Q";
+        let Cmd::Iphone(i) = parse_args(&args(&format!(
+            "iphone --token {token} --port 47900 --count 3 --timeout 20"
+        )))
+        .unwrap() else {
+            panic!("not iphone");
+        };
+        assert_eq!(i.port, 47900);
+        assert_eq!(i.count, 3);
+        assert_eq!(i.timeout, Duration::from_secs(20));
+        let Cmd::Iphone(i) = parse_args(&args(&format!("iphone --token {token}"))).unwrap() else {
+            panic!("not iphone");
+        };
+        assert_eq!((i.port, i.count), (47800, 1));
+        assert!(parse_args(&args("iphone")).is_err());
+        assert!(parse_args(&args("iphone --token short")).is_err());
+        assert!(parse_args(&args(&format!("iphone --token {token} --port 80"))).is_err());
     }
 
     #[test]
