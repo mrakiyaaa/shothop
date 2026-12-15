@@ -1,6 +1,6 @@
 # ShotHop build progress
-RUN: ACTIVE
-CURRENT: Phase 11
+RUN: COMPLETE
+CURRENT: none
 
 Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Windows showed no Android USB device. Every device check is skipped and listed under "Needs a human check".
 
@@ -17,7 +17,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 | 8 Landing page (Next.js) | DONE | #9 | 2026-12-13 | Gates pass locally and in CI (CI also builds `web/` and runs the 28 Playwright smoke tests on the runner's Chrome). `site/` removed from git. Next.js 16.5 in `web/` (Cache Components; every route static, `/` and `/changelog` ISR 1 h from one GitHub Releases API call, optional `GITHUB_TOKEN`); Home, Setup guide, Privacy, Changelog; download button picks `*_x64-setup.exe` (stable first, else beta; drafts dropped) or falls back to the Releases page (the live state today: only a draft exists). Vitest 53, Playwright 28. Lighthouse Home/Setup, mobile + desktop, light + dark: 100/100/100/100. `web` lint runs `next typegen` first (route types are generated). Not deployed: Vercel is a human step (`docs/deploying-web.md`). |
 | 9 Hardening | DONE | #10 | 2026-12-13 | Gates pass locally and in CI. Memory fix: closing the window destroys it (WebView2 gone) and opening recreates it (~350 ms); idle in tray (simulated phone, release) 34.4 MB working set / 5.5 MB private / 0.06% CPU for ShotHop and all child processes (was 393 MB / 106 MB). Soak 10,000 shots with random disconnects: 0 missed, 0 duplicates, heap +0.25%. Fault injection (adb crash mid-pull, adb missing, busy clipboard, disk full, corrupt/huge image) all give clear messages and recover. Bugs fixed: busy clipboard could leave an older screenshot on the clipboard; baseline grew for ever. `docs/test-plan.md` added. No open high-severity bugs. Device tests not run (no phone). |
 | 10 v1.0 release candidate | DONE | #11, #12 | 2026-12-13 | Version 1.0.0 published as the latest stable release. Stable-name installer and portable download assets are attached with checksums; versioned assets and updater files remain unchanged. 1.0.0 installer not install-tested; no device tests. |
-| 11 Receive from iPhone | IN PROGRESS | | | |
+| 11 Receive from iPhone | DONE | #15 | 2026-12-15 | Gates pass locally and in CI (CI now also runs `scripts/e2e-iphone-sim.ps1`). Off-by-default receiver (hyper, port 47800 with fallback, Bearer token in constant time, private peers only, 25 MB, 2/s, JSON errors, no CORS) feeding `Pipeline::deliver`; iPhone panel in the app, Settings and wizard; recipe `docs/iphone-shortcut.md`; website section "new in 1.1". Simulated: 1179x2556 PNG on the clipboard in a median 559 ms round trip (370 ms inside ShotHop, debug build). Security sweep fixed `IphonePairing`'s `Debug` (it printed the token). Not tested on a real iPhone: see "Needs a human check". Version not bumped here; 1.1.0 follows. |
 
 ## Needs a human check
 - No phone was connected at the start of the run, so all device tests (Phases 2–5, 10) are unverified on real hardware.
