@@ -10,7 +10,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Getting started
 
-Follow the development setup in the [README](README.md). In short:
+Follow the "Build from source" section of the [README](README.md). In short:
 
 ```powershell
 pnpm install

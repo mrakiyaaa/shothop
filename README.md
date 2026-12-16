@@ -1,91 +1,139 @@
+<div align="center">
+
+<img src="app/src-tauri/icons/icon.png" width="96" height="96" alt="ShotHop icon">
+
 # ShotHop
 
 **Take a screenshot on your phone. Paste it on your PC.**
 
-ShotHop is a small Windows tray app. Connect your Android phone over USB or Wi-Fi, and every new screenshot you take lands on the Windows clipboard within about two seconds, ready for Ctrl+V into Excel, Word, Teams or anything else.
+[![Latest release](https://img.shields.io/github/v/release/mrakiyaaa/shothop?label=release)](https://github.com/mrakiyaaa/shothop/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mrakiyaaa/shothop/total?label=downloads)](https://github.com/mrakiyaaa/shothop/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/mrakiyaaa/shothop/ci.yml?branch=master&label=CI)](https://github.com/mrakiyaaa/shothop/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/github/license/mrakiyaaa/shothop)](LICENSE)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 
-- Windows 10 and 11; Android 8+ over USB, Android 11+ over Wi-Fi pairing
-- adb is bundled: no Android tools to install
-- No accounts, no cloud, no telemetry: screenshots never leave your PC
-- Free and open source (MIT)
+<br>
 
-> **Status: 1.0.0, first release.** ShotHop has so far been tested with a simulated phone, not yet with real Android hardware. The two-second target is measured in that simulation (median about 1 s). If something doesn't work with your phone, please [open an issue](https://github.com/mrakiyaaa/shothop/issues).
+## [⬇ Download for Windows](https://shothop.lakshitha.me/download)
 
-<p>
-  <img src="docs/screens/main-connected.png" width="240" alt="Main window: a connected phone and the recent screenshots">
-  <img src="docs/screens/wizard-welcome.png" width="240" alt="The first-run setup wizard">
-  <img src="docs/screens/settings.png" width="240" alt="The settings screen">
-</p>
+[Portable zip](https://shothop.lakshitha.me/download/portable) · [All releases](https://github.com/mrakiyaaa/shothop/releases)
 
-*Screens are rendered from the app with sample data.*
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/main-window-dark.png">
+  <img src="docs/assets/main-window.png" width="320" alt="ShotHop's main window with a connected phone and recent screenshots">
+</picture>
+
+<!-- TODO: add a short demo GIF here (phone screenshot, then Ctrl+V on the PC). -->
+
+</div>
+
+## How it works
+
+1. **Connect your phone** over USB or Wi-Fi.
+2. **Take a screenshot.**
+3. **Press Ctrl+V** on your PC.
 
 ## Features
 
-- **Copies new screenshots only**, the newest last, so Ctrl+V pastes the one you just took. Screenshots taken while the cable was out or Wi-Fi dropped are copied when the phone comes back (while ShotHop keeps running).
-- **USB or Wi-Fi.** Pair by QR code, by 6-digit code, or with the cable once (Android 10 and older). ShotHop remembers the phone and reconnects on its own.
-- **Saves a copy** to `Pictures\ShotHop` (choose another folder or turn it off).
-- **Last 20 screenshots** in the window: click one to copy it again, right-click to show the file.
-- Notification with a preview and a short sound (each can be turned off), pause and resume, optional shrinking to 75% or 50%, extra phone folders, start with Windows.
-- **First-run wizard** with steps for Samsung, Huawei and other Android phones, and a troubleshooting panel.
-- **Update banner:** ShotHop tells you when a new version is out and installs it only when you say so.
+- Android over USB or Wi-Fi, paired by QR code or code
+- iPhone through an Apple Shortcut (Back Tap or the Share sheet)
+- Pastes into Excel, Word, Teams and anything else that takes images
+- Screenshots missed while disconnected are copied when the phone is back
+- Tray app with history of the last 20 shots and notifications
+- Update banner that installs only when you say so
+- No accounts, no cloud: nothing leaves your PC
 
-## Install
+## Setup
 
-1. Get the latest version from the [Releases page](https://github.com/mrakiyaaa/shothop/releases):
-   - `ShotHop_<version>_x64-setup.exe`: installs for your account only, no administrator rights needed.
-   - `ShotHop_<version>_x64-portable.zip`: no installation; unzip and run `ShotHop.exe`. It doesn't update itself.
-2. The files aren't code-signed yet, so Windows SmartScreen may warn the first time: choose **More info > Run anyway**.
-3. Optional: check the download against `SHA256SUMS.txt` with `Get-FileHash <file>`.
+<details>
+<summary><b>Android over USB</b></summary>
 
-ShotHop needs the WebView2 runtime, which Windows 11 and up-to-date Windows 10 already have. Some phones also need their maker's USB driver on Windows (Samsung: *Samsung USB Driver for Mobile Phones*).
+1. In **Settings > About phone**, tap **Build number** 7 times.
+2. In **Developer options**, turn on **USB debugging**.
+3. Plug in the phone and tap **Allow** on it.
 
-To remove it, use **Settings > Apps** in Windows. Your settings are kept unless you tick **Delete the application data**.
+</details>
 
-## Set up your phone
+<details>
+<summary><b>Android over Wi-Fi</b></summary>
 
-The wizard in the app walks you through this.
+1. Put the phone and PC on the same Wi-Fi.
+2. In **Developer options**, turn on **Wireless debugging** (Android 11+).
+3. In ShotHop, choose **Pair over Wi-Fi** and scan the QR code.
 
-1. **Turn on Developer options:** in your phone's Settings, find **About phone** and tap **Build number** 7 times (Samsung: **About phone > Software information**).
-2. **USB:** in **Developer options**, turn on **USB debugging**. Plug the phone in with a data cable and tap **Allow** on the phone.
-3. **Wi-Fi (same network as the PC):** turn on **Wireless debugging** (Android 11+), then in ShotHop choose **Pair over Wi-Fi** and scan the QR code or type the pairing code. On older phones, connect the cable and choose **Use cable once**.
-4. **Take a screenshot**, then press Ctrl+V on the PC.
+</details>
 
-When you're done with Wi-Fi, turn **Wireless debugging** off. A phone set up with **Use cable once** keeps listening for debugging connections until you restart it.
+<details>
+<summary><b>iPhone</b></summary>
+
+1. In ShotHop, turn on **Receive from iPhone** and scan the first QR code to get the shortcut. (Building it yourself? See [docs/iphone-shortcut.md](docs/iphone-shortcut.md).)
+2. Scan the second QR code to pair.
+3. In iPhone **Settings > Accessibility > Touch > Back Tap > Double Tap**, pick **Send to ShotHop**.
+
+</details>
+
+## FAQ
+
+<details>
+<summary><b>Windows SmartScreen shows a warning</b></summary>
+
+The installer isn't code-signed yet. Choose **More info > Run anyway**.
+
+</details>
+
+<details>
+<summary><b>My phone isn't detected</b></summary>
+
+Use a data cable, check that **USB debugging** is on, and tap **Allow** on the phone. ShotHop has a troubleshooting panel with more steps.
+
+</details>
+
+<details>
+<summary><b>Office Wi-Fi blocks the connection</b></summary>
+
+Some networks stop devices from talking to each other. Use your phone's hotspot instead.
+
+</details>
+
+<details>
+<summary><b>Which phones work?</b></summary>
+
+Android 8+ over USB, Android 11+ for Wi-Fi pairing, and iPhones that have Shortcuts.
+
+</details>
+
+<details>
+<summary><b>Is my data safe?</b></summary>
+
+Yes. Screenshots go from your phone to your PC and nowhere else. See [Privacy](#privacy).
+
+</details>
 
 ## Privacy
 
-- Screenshots travel from your phone to your PC over your USB cable or your own network. Nothing is uploaded.
-- No accounts, no analytics, no crash reports.
-- The only internet request is the update check (a small file from GitHub Releases, at start-up and every 6 hours). Turn it off in **Settings > About**.
-- Logs stay on your PC and hold no screenshots, user names or file paths. You decide whether to export and share them.
+Everything stays on your PC and your local network. There are no accounts, analytics or cloud. The only internet request is the update check, which you can turn off in **Settings > About**.
 
-While ShotHop runs it uses its own copy of adb, and it stops the adb server when you quit it, which also disconnects other tools that share that server (for example Android Studio).
+## Build from source
 
-## Development setup
+<details>
+<summary><b>Prerequisites and commands</b></summary>
 
-You need:
-
-- Windows 10 or 11 with WebView2 (included in Windows 11)
-- [Node.js](https://nodejs.org/) 22.12 or newer and [pnpm](https://pnpm.io/) (the version in `package.json` is downloaded automatically)
-- [Rust](https://rustup.rs/) stable with the MSVC toolchain, plus the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-
-Then:
+You need Windows 10/11, [Node.js](https://nodejs.org/) 22.12+, [pnpm](https://pnpm.io/) and [Rust](https://rustup.rs/) (MSVC) with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```powershell
 pnpm install
-pnpm fetch-adb      # downloads Android Platform-Tools into app/src-tauri/binaries
-pnpm dev            # runs the app with hot reload
+pnpm fetch-adb   # downloads adb into app/src-tauri/binaries
+pnpm dev         # runs the app
+pnpm lint        # checks the code
+pnpm test        # runs the UI tests
 ```
 
-Other commands: `pnpm dev:web` (landing page), `pnpm lint`, `pnpm test`, `pnpm format`, `pnpm build`, and for the Rust core `cargo fmt`, `cargo clippy` and `cargo test` in `app/src-tauri`. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/releasing.md](docs/releasing.md).
+More in [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/releasing.md](docs/releasing.md). The requirements are in [docs/requirements.md](docs/requirements.md).
 
-## Repository layout
+</details>
 
-- `app/`: the Tauri 2 desktop app (Rust core in `app/src-tauri`, React UI in `app/src`)
-- `web/`: the landing page (Next.js, deployed on Vercel; see [docs/deploying-web.md](docs/deploying-web.md))
-- `scripts/`: helper scripts
-- `docs/`: requirements and project notes
+## Links
 
-## License
-
-[MIT](LICENSE) © Akila Lakshitha. ShotHop bundles [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (adb), which is distributed under Google's terms.
+[MIT license](LICENSE) · Made by [Akila Lakshitha](https://github.com/mrakiyaaa) · [Website](https://shothop.lakshitha.me)
