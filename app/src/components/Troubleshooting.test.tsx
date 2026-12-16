@@ -1,8 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { iphoneSetupUrl } from "@/config/iphone";
 import { HelpScreen } from "./HelpScreen";
 import { Troubleshooting } from "./Troubleshooting";
 import { topicFor } from "@/lib/troubleshooting";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 function section(topic: string): HTMLDetailsElement {
   const el = screen.getByTestId("troubleshooting").querySelector(`[data-topic="${topic}"]`);
@@ -11,6 +15,15 @@ function section(topic: string): HTMLDetailsElement {
 }
 
 describe("Troubleshooting", () => {
+  it("the iPhone topic links to the setup guide on the website", () => {
+    invoke.mockResolvedValue(null);
+    render(<Troubleshooting topic="iphone" />);
+    const iphone = section("iphone");
+    expect(iphone).toHaveTextContent(iphoneSetupUrl.replace("https://", ""));
+    fireEvent.click(screen.getByRole("button", { name: "Open the setup guide" }));
+    expect(invoke).toHaveBeenCalledWith("open_iphone_guide");
+  });
+
   it("covers the four problems the runbook names", () => {
     render(<Troubleshooting />);
     expect(screen.getByText("ShotHop doesn't find my phone")).toBeInTheDocument();

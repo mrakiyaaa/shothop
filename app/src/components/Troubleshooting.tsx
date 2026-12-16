@@ -1,5 +1,8 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, ExternalLink } from "lucide-react";
+import { useState } from "react";
 import { Emphasis } from "@/components/Emphasis";
+import { Button } from "@/components/ui/button";
+import { errorMessage, openIphoneGuide } from "@/lib/api";
 import { TROUBLESHOOTING, type TroubleTopic } from "@/lib/troubleshooting";
 
 interface TroubleshootingProps {
@@ -32,8 +35,34 @@ export function Troubleshooting({ topic }: TroubleshootingProps) {
               </li>
             ))}
           </ul>
+          {item.iphoneGuide && <OpenIphoneGuide />}
         </details>
       ))}
+    </div>
+  );
+}
+
+/** Opens the iPhone setup guide on the website in the default browser. */
+function OpenIphoneGuide() {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-1 px-3 pb-3 text-sm">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setError(null);
+          openIphoneGuide().catch((e: unknown) => setError(errorMessage(e)));
+        }}
+      >
+        <ExternalLink aria-hidden data-icon="inline-start" />
+        Open the setup guide
+      </Button>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

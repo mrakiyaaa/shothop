@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IphoneSetup } from "./IphoneSetup";
 import type { IphoneStatus } from "@/lib/api";
-import { iphoneShortcutUrl } from "@/config/iphone";
+import { iphoneSetupUrl, iphoneShortcutUrl } from "@/config/iphone";
 import { TEST_TOKEN, iphonePairing, iphoneStatus, listening } from "@/test/fixtures";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -66,15 +66,33 @@ describe("IphoneSetup", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("without iphoneShortcutUrl: says the link isn't set and opens the recipe", async () => {
-    answer();
+  it("points at the website's iPhone setup guide", () => {
+    expect(iphoneSetupUrl).toBe("https://shothop.lakshitha.me/iphone-setup");
+  });
+
+  it("without iphoneShortcutUrl: shows a QR of the setup guide and opens it", async () => {
+    answer({ qr_code_svg: '<svg data-qr="guide"></svg>' });
     setup(listening());
-    expect(screen.getByTestId("shortcut-missing")).toHaveTextContent("Shortcut link not set yet.");
+    const missing = screen.getByTestId("shortcut-missing");
+    expect(missing).toHaveTextContent("Shortcut link not set yet.");
+    expect(missing).toHaveTextContent("Scan with your iPhone camera to open the setup guide");
+    const qr = await screen.findByTestId("guide-qr");
+    expect(invoke).toHaveBeenCalledWith("qr_code_svg", { text: iphoneSetupUrl });
+    expect(invoke).not.toHaveBeenCalledWith("qr_code_svg", { text: "" });
+    expect(qr).toHaveAccessibleName("QR code to open the iPhone setup guide");
+    expect(qr.getAttribute("src")).toContain(encodeURIComponent('data-qr="guide"'));
     expect(screen.queryByTestId("shortcut-qr")).not.toBeInTheDocument();
-    expect(invoke).not.toHaveBeenCalledWith("qr_code_svg", expect.anything());
-    fireEvent.click(screen.getByRole("button", { name: "Open the shortcut recipe" }));
+    expect(screen.queryByRole("button", { name: "Open the shortcut recipe" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the setup guide" }));
     expect(invoke).toHaveBeenCalledWith("open_iphone_guide");
     await screen.findByTestId("pairing-qr");
+  });
+
+  it("shows why the guide didn't open", async () => {
+    answer({ open_iphone_guide: new Error("Couldn't open the browser.") });
+    setup(listening());
+    fireEvent.click(screen.getByRole("button", { name: "Open the setup guide" }));
+    expect(await screen.findByText("Couldn't open the browser.")).toBeInTheDocument();
   });
 
   it("with iphoneShortcutUrl: shows QR 1 for the link", async () => {
@@ -86,6 +104,10 @@ describe("IphoneSetup", () => {
     expect(qr.getAttribute("src")).toContain(encodeURIComponent('data-qr="shortcut"'));
     expect(screen.getByText(LINK)).toBeInTheDocument();
     expect(screen.queryByTestId("shortcut-missing")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("guide-qr")).not.toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith("qr_code_svg", { text: iphoneSetupUrl });
+    fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
+    expect(invoke).toHaveBeenCalledWith("open_iphone_guide");
   });
 
   it("QR 2 holds the pairing payload, and the token is never shown as text", async () => {

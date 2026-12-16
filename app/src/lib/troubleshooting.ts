@@ -1,4 +1,5 @@
 // Troubleshooting topics shown in the help panel. Text between ** and ** is bold.
+import { iphoneSetupUrl } from "@/config/iphone";
 import type { ConnectState } from "@/lib/wizard";
 
 export type TroubleTopic =
@@ -8,6 +9,8 @@ export interface TroubleItem {
   id: TroubleTopic;
   title: string;
   steps: string[];
+  /** Shows an "Open the setup guide" button (the iPhone setup guide). */
+  iphoneGuide?: boolean;
 }
 
 export const TROUBLESHOOTING: readonly TroubleItem[] = [
@@ -71,7 +74,9 @@ export const TROUBLESHOOTING: readonly TroubleItem[] = [
       "On the iPhone, allow the **Local Network** prompt for Shortcuts, or turn it on in **Settings > Privacy & Security > Local Network > Shortcuts**.",
       "Check **Receive from iPhone** is on in Settings, and copying isn't **paused**.",
       "If the shortcut says to pair again, open **iPhone setup** in ShotHop and scan the pairing code once more.",
+      `Check each part of the shortcut with the step-by-step guide at **${iphoneSetupUrl.replace("https://", "")}**.`,
     ],
+    iphoneGuide: true,
   },
 ];
 

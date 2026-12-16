@@ -14,7 +14,7 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `app/src/hooks/` | React hooks: `useDeviceStatus`, `usePipelineStatus`, `useWifiStatus` (each follows its core event), `useHistory` (last 20 screenshots), `useSettings`, `useShellEvents` (tray asks for a screen), `useWifiReminder`, `useLogExport`, `useUpdates` (update banner and Settings > About), `useIphoneStatus` (iPhone receiver status + reset pairing) |
 | `app/src/lib/wizard.ts` | First-run wizard state machine (pure reducer; `SetupWizard` renders it). Phone steps per brand in `lib/phoneGuides.ts`, troubleshooting topics in `lib/troubleshooting.ts` |
 | `app/src/components/IphoneSetup.tsx` | iPhone panel (main window and wizard): shortcut QR, pairing QR (hidden after first contact), Back Tap steps, status; `IphoneScreen`, `ResetIphonePairing`; `lib/iphone.ts` (status line) |
-| `app/src/config/iphone.ts` | `iphoneShortcutUrl`: the iCloud link of the Send to ShotHop shortcut (empty until the human shares it; recipe in `docs/iphone-shortcut.md`) |
+| `app/src/config/iphone.ts` | `iphoneShortcutUrl`: the iCloud link of the Send to ShotHop shortcut (empty until the human shares it; recipe in `docs/iphone-shortcut.md`), and `iphoneSetupUrl`: the website's iPhone setup guide (QR + button while the link is empty; equal to `IPHONE_GUIDE_URL` in `commands.rs`, tested) |
 | `app/src/assets/wizard/` | Wizard pictures (placeholders until real phone screenshots replace them; see its README) |
 | `app/scripts/screens.mjs` | Renders every screen into `docs/screens/` (`pnpm --filter app screens`; Vite + system Edge via `playwright-core`, fake Tauri core) |
 | `app/src-tauri/` | Rust core (crate `shothop`, lib `shothop_lib`) |
@@ -39,8 +39,9 @@ The full build plan, phase by phase, is in [`docs/AGENT_RUNBOOK.md`](docs/AGENT_
 | `web/` | Landing page: Next.js (App Router, Cache Components) + Tailwind v4 + shadcn/ui, deployed on Vercel (Root Directory `web`; the human connects it, see [`docs/deploying-web.md`](docs/deploying-web.md)) |
 | `web/src/config/brand.ts` | Name, links, colours (from the app's theme and icon) and `siteUrl()`; the only place to change them |
 | `web/src/lib/releases.ts` | GitHub Releases API: parse, pick the installer, `fetchReleases` (injectable fetch, null on any failure); `lib/github.ts` wraps it in `"use cache"` + `cacheLife("hours")` (ISR) and reads the optional `GITHUB_TOKEN` |
+| `web/src/content/iphone-setup.ts` | The 7 iPhone setup steps: the one source for `/iphone-setup` (`components/iphone-setup/`: guide with hash steps, keys, swipe; drawn phone screens) and the generated part of `docs/iphone-shortcut.md` (`UPDATE_IPHONE_DOC=1 pnpm --filter web test` rewrites it; a test keeps them equal) |
 | `web/src/lib/changelog.ts` | Small Markdown reader for release notes; `components/markdown.tsx` renders it as elements (never raw HTML) |
-| `web/src/app/` | Pages: `/`, `/setup`, `/privacy`, `/changelog`, plus `sitemap.ts`, `robots.ts`, `opengraph-image.tsx`, `icon.svg` (a copy of the app icon; a test keeps them equal) |
+| `web/src/app/` | Pages: `/`, `/setup`, `/iphone-setup` (`/iphone` redirects there), `/privacy`, `/changelog`, plus `sitemap.ts`, `robots.ts`, `opengraph-image.tsx`, `icon.svg` (a copy of the app icon; a test keeps them equal) |
 | `web/e2e/` | Playwright smoke tests against `next build && next start` (system Chrome); `web/scripts/lighthouse.mjs` runs Lighthouse on Home and Setup |
 | `scripts/` | Helper scripts: `fetch-adb.ps1`, `version.mjs` (one app version), `package-release.ps1` (installer, portable zip, latest.json, checksums, notes), e2e and perf scripts |
 | `.github/workflows/release.yml` | On `v*` tags: build, optional code signing, draft GitHub Release. Checklist: [`docs/releasing.md`](docs/releasing.md) |

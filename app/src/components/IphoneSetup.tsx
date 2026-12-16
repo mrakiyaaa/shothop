@@ -1,7 +1,7 @@
 import { CheckCircle2, CircleAlert, ExternalLink, Loader2, QrCode, Smartphone } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { iphoneShortcutUrl } from "@/config/iphone";
+import { iphoneSetupUrl, iphoneShortcutUrl } from "@/config/iphone";
 import {
   type IphonePairing,
   type IphoneStatus,
@@ -38,50 +38,100 @@ function Qr({ svg, label, testId }: { svg: string; label: string; testId: string
   );
 }
 
-/** QR 1: the shortcut's iCloud link, or the recipe when the link isn't set. */
-function ShortcutQr({ url }: { url: string }) {
-  const [svg, setSvg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [guideError, setGuideError] = useState<string | null>(null);
+/** Turns a web link into a QR code (SVG), fetched from the core. */
+function useQrSvg(url: string): { svg: string | null; error: string | null } {
+  const [state, setState] = useState<{ url: string; svg: string | null; error: string | null }>({
+    url: "",
+    svg: null,
+    error: null,
+  });
 
   useEffect(() => {
-    if (!url) return;
     let active = true;
     qrCodeSvg(url)
-      .then((s) => {
-        if (active) setSvg(s);
+      .then((svg) => {
+        if (active) setState({ url, svg, error: null });
       })
       .catch((e: unknown) => {
-        if (active) setError(errorMessage(e));
+        if (active) setState({ url, svg: null, error: errorMessage(e) });
       });
     return () => {
       active = false;
     };
   }, [url]);
 
+  return state.url === url ? state : { svg: null, error: null };
+}
+
+/** Opens the iPhone setup guide (`iphoneSetupUrl`) in the default browser. */
+function OpenGuide({ variant, children }: { variant: "outline" | "link"; children: ReactNode }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <Button
+        variant={variant}
+        size="sm"
+        className={variant === "link" ? "h-auto px-0" : undefined}
+        onClick={() => {
+          setError(null);
+          openIphoneGuide().catch((e: unknown) => setError(errorMessage(e)));
+        }}
+      >
+        <ExternalLink aria-hidden data-icon="inline-start" />
+        {children}
+      </Button>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+function QrOrStatus({
+  svg,
+  error,
+  label,
+  testId,
+}: {
+  svg: string | null;
+  error: string | null;
+  label: string;
+  testId: string;
+}) {
+  if (svg) return <Qr svg={svg} label={label} testId={testId} />;
+  if (error)
+    return (
+      <p role="alert" className="text-destructive">
+        {error}
+      </p>
+    );
+  return <Loader2 aria-hidden className="size-5 animate-spin" />;
+}
+
+/**
+ * QR 1: the shortcut's iCloud link. While the link isn't set, a QR code of the setup guide
+ * (`iphoneSetupUrl`) instead, to open it on the iPhone, and a button to open it on the PC.
+ */
+function ShortcutQr({ url }: { url: string }) {
+  const { svg, error } = useQrSvg(url || iphoneSetupUrl);
+
   if (!url) {
     return (
       <div className="space-y-2" data-testid="shortcut-missing">
         <p className="font-medium">Shortcut link not set yet.</p>
         <p className="text-muted-foreground">
-          Build the shortcut once on your iPhone by following the recipe, then come back to step 2.
+          Build the shortcut once on your iPhone with the setup guide, then come back to step 2.
         </p>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setGuideError(null);
-            openIphoneGuide().catch((e: unknown) => setGuideError(errorMessage(e)));
-          }}
-        >
-          <ExternalLink aria-hidden data-icon="inline-start" />
-          Open the shortcut recipe
-        </Button>
-        {guideError && (
-          <p role="alert" className="text-destructive">
-            {guideError}
-          </p>
-        )}
+        <p>Scan with your iPhone camera to open the setup guide</p>
+        <QrOrStatus
+          svg={svg}
+          error={error}
+          label="QR code to open the iPhone setup guide"
+          testId="guide-qr"
+        />
+        <OpenGuide variant="outline">Open the setup guide</OpenGuide>
       </div>
     );
   }
@@ -90,14 +140,14 @@ function ShortcutQr({ url }: { url: string }) {
       <p>
         Scan this with the iPhone's Camera and tap <strong>Add Shortcut</strong>.
       </p>
-      {svg && <Qr svg={svg} label="QR code to install the ShotHop shortcut" testId="shortcut-qr" />}
-      {!svg && !error && <Loader2 aria-hidden className="size-5 animate-spin" />}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
+      <QrOrStatus
+        svg={svg}
+        error={error}
+        label="QR code to install the ShotHop shortcut"
+        testId="shortcut-qr"
+      />
       <p className="text-xs break-all text-muted-foreground">{url}</p>
+      <OpenGuide variant="link">Setup guide</OpenGuide>
     </div>
   );
 }

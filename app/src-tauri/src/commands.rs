@@ -462,9 +462,9 @@ pub fn open_release_notes(version: String) -> Result<(), String> {
 
 // ----- iPhone -----
 
-/// Where the shortcut recipe lives (shown when the install link isn't set).
-pub const IPHONE_GUIDE_URL: &str =
-    "https://github.com/mrakiyaaa/shothop/blob/master/docs/iphone-shortcut.md";
+/// The interactive iPhone setup guide on the website (`iphoneSetupUrl` in
+/// app/src/config/iphone.ts; a test keeps them equal).
+pub const IPHONE_GUIDE_URL: &str = "https://shothop.lakshitha.me/iphone-setup";
 /// Longest text [`qr_code_svg`] turns into a QR code.
 const MAX_QR_TEXT: usize = 512;
 
@@ -497,7 +497,7 @@ pub fn qr_code_svg(text: String) -> Result<String, String> {
     crate::wifi::qr::qr_svg(&text)
 }
 
-/// Opens the shortcut recipe on GitHub in the browser.
+/// Opens the iPhone setup guide on the website in the browser.
 #[tauri::command]
 pub fn open_iphone_guide() -> Result<(), String> {
     tauri_plugin_opener::open_url(IPHONE_GUIDE_URL, None::<&str>)
@@ -523,6 +523,17 @@ mod tests {
         assert!(text.contains("Check for updates: on"));
         assert!(text.contains("Receive from iPhone: off"));
         assert!(!text.contains("Shots"), "{text}");
+    }
+
+    #[test]
+    fn iphone_guide_url_matches_the_ui_config() {
+        let config = include_str!("../../src/config/iphone.ts");
+        let line = format!("export const iphoneSetupUrl = \"{IPHONE_GUIDE_URL}\";");
+        assert!(
+            config.contains(&line),
+            "{line} missing from app/src/config/iphone.ts"
+        );
+        assert!(qr_code_svg(IPHONE_GUIDE_URL.into()).is_ok());
     }
 
     #[test]
