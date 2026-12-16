@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Rich } from "@/components/markdown";
 import { brand } from "@/config/brand";
 
@@ -267,6 +268,15 @@ export default function SetupPage() {
             iPhone’s photos the way Android allows, so a free Shortcut on the iPhone sends each
             screenshot to ShotHop over your Wi-Fi instead. The iPhone and the PC must be on the same
             network. Nothing goes through the internet.
+          </p>
+          <p>
+            <Link
+              href="/iphone-setup"
+              className="font-medium text-brand underline underline-offset-4"
+            >
+              Open the step-by-step iPhone setup guide
+            </Link>{" "}
+            to build the shortcut yourself, with a picture for every step. In short:
           </p>
           <Steps items={iphoneSteps} />
           <p className="text-muted-foreground">

@@ -144,3 +144,25 @@ html {
     scroll-behavior: auto;
   }
 }
+
+/* iPhone setup guide: the phone's cards slide in one after another (--i is the card's place).
+   With reduced motion there is no animation, so each screen shows its final state. */
+@keyframes phone-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.phone-card {
+  animation: phone-card-in 250ms ease-out both;
+  animation-delay: calc(var(--i, 0) * 250ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-card {
+    animation: none;
+  }
+}

@@ -1,4 +1,4 @@
-// Runs Lighthouse (headless Chrome) on the production build: Home and Setup guide,
+// Runs Lighthouse (headless Chrome) on the production build: Home, Setup guide and iPhone setup,
 // with mobile and desktop settings. Fails if any of the four scores is below 95.
 //
 //   pnpm --filter web build && pnpm --filter web lighthouse [--min 95] [--dark]
@@ -18,7 +18,7 @@ import desktopConfig from "lighthouse/core/config/desktop-config.js";
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3200;
 const BASE = `http://127.0.0.1:${PORT}`;
-const PAGES = ["/", "/setup"];
+const PAGES = ["/", "/setup", "/iphone-setup"];
 const CATEGORIES = ["performance", "accessibility", "best-practices", "seo"];
 const args = process.argv.slice(2);
 const minIndex = args.indexOf("--min");

@@ -44,6 +44,8 @@ interface Feature {
   text: string;
   /** Marks a feature added after 1.0. */
   since?: string;
+  /** A link after the text. */
+  link?: { href: string; label: string };
 }
 
 const features: readonly Feature[] = [
@@ -67,6 +69,7 @@ const features: readonly Feature[] = [
     title: "iPhone too",
     text: "Double-tap the back of your iPhone and a free Shortcut sends the screenshot to ShotHop over your Wi-Fi.",
     since: "1.1",
+    link: { href: "/iphone-setup", label: "iPhone setup guide" },
   },
   {
     icon: FolderDown,
@@ -159,7 +162,7 @@ export default async function Home() {
           Features
         </h2>
         <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {features.map(({ icon: Icon, title, text, since }) => (
+          {features.map(({ icon: Icon, title, text, since, link }) => (
             <li key={title}>
               <Card className="h-full">
                 <CardHeader>
@@ -175,7 +178,17 @@ export default async function Home() {
                     </h3>
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="text-muted-foreground">{text}</CardContent>
+                <CardContent className="text-muted-foreground">
+                  {text}
+                  {link ? (
+                    <>
+                      {" "}
+                      <Link href={link.href} className="text-brand underline underline-offset-4">
+                        {link.label}
+                      </Link>
+                    </>
+                  ) : null}
+                </CardContent>
               </Card>
             </li>
           ))}
