@@ -111,18 +111,19 @@ function QrOrStatus({
 }
 
 /**
- * QR 1: the shortcut's iCloud link. While the link isn't set, a QR code of the setup guide
- * (`iphoneSetupUrl`) instead, to open it on the iPhone, and a button to open it on the PC.
+ * QR 1. Normally a QR code of the setup guide (`iphoneSetupUrl`), to open it on the iPhone, and a
+ * button to open it on the PC: everyone builds the shortcut from the guide. If the owner ever
+ * sets `iphoneShortcutUrl`, it is the shortcut's iCloud link as a QR code instead.
  */
 function ShortcutQr({ url }: { url: string }) {
   const { svg, error } = useQrSvg(url || iphoneSetupUrl);
 
   if (!url) {
     return (
-      <div className="space-y-2" data-testid="shortcut-missing">
-        <p className="font-medium">Shortcut link not set yet.</p>
+      <div className="space-y-2" data-testid="shortcut-guide">
         <p className="text-muted-foreground">
-          Build the shortcut once on your iPhone with the setup guide, then come back to step 2.
+          You build the shortcut once on your iPhone. The setup guide shows each step; then come
+          back to step 2.
         </p>
         <p>Scan with your iPhone camera to open the setup guide</p>
         <QrOrStatus
@@ -310,7 +311,7 @@ export function IphoneSetup({
 
       {enabled && state === "listening" && status && (
         <ol className="space-y-3">
-          <Step n={1} title="Install the shortcut">
+          <Step n={1} title={shortcutUrl ? "Install the shortcut" : "Build the shortcut"}>
             <ShortcutQr url={shortcutUrl} />
           </Step>
           <Step n={2} title="Pair it with this PC">

@@ -87,7 +87,7 @@ const iphoneGuideUrl = `${brand.repo.url}/blob/master/docs/iphone-shortcut.md`;
 // Same steps as the app's iPhone panel (app/src/components/IphoneSetup.tsx).
 const iphoneSteps = [
   "In ShotHop, open **Settings** and turn on **Receive from iPhone** (or choose **iPhone** in the setup wizard). Windows may ask whether ShotHop can use the network: allow **Private networks**.",
-  "Open ShotHop’s **iPhone** panel. Scan the first QR code with the iPhone camera and tap **Add Shortcut** to install **Send to ShotHop**.",
+  "Open ShotHop’s **iPhone** panel. Scan the first QR code with the iPhone camera to open the setup guide, and build the **Send to ShotHop** shortcut once by following it.",
   "Run the shortcut once from the Shortcuts app and scan the second QR code, the pairing code. When the iPhone asks to find devices on your local network, tap **Allow**.",
   "On the iPhone, open **Settings > Accessibility > Touch > Back Tap > Double Tap** and pick **Send to ShotHop**.",
   "Double-tap the back of the iPhone. The shortcut takes a screenshot and sends it to ShotHop, which copies it to the clipboard. Press **Ctrl+V** on the PC.",
@@ -276,12 +276,12 @@ export default function SetupPage() {
             >
               Open the step-by-step iPhone setup guide
             </Link>{" "}
-            to build the shortcut yourself, with a picture for every step. In short:
+            to build the shortcut once, with a picture for every step. In short:
           </p>
           <Steps items={iphoneSteps} />
           <p className="text-muted-foreground">
-            The status card then shows “Last received” with the time and your iPhone’s name. Want to
-            build the shortcut yourself? Follow the{" "}
+            The status card then shows “Last received” with the time and your iPhone’s name. The
+            same steps on one page:{" "}
             <a href={iphoneGuideUrl} className="text-brand underline underline-offset-4">
               Send to ShotHop recipe
             </a>

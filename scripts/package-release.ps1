@@ -88,7 +88,11 @@ try {
     # Only the tag message may mark an update critical, so a commit that just
     # mentions the marker loses its brackets.
     $subjects = @(git log $range --no-merges --pretty=format:"- %s" | ForEach-Object { $_ -replace '\[critical\]', 'critical' })
-    # Empty for a lightweight tag or no tag (a local build).
+    # A local build has no tag, so no message. A lightweight tag would return the tagged
+    # commit's message instead (1.1.0's notes started with a merge commit), so it is refused;
+    # the release workflow checks this earlier too.
+    & (Join-Path $PSScriptRoot "assert-annotated-tag.ps1") -Tag $tag -Repo $root
+    if ($LASTEXITCODE -ne 0) { throw "Tag $tag is lightweight. Use an annotated tag: git tag -a $tag -m '...'" }
     $tagMessage = (git tag --list $tag --format="%(contents:body)") -join "`n"
     $tagSubject = (git tag --list $tag --format="%(contents:subject)") -join " "
     if ($tagSubject -and $tagSubject -ne "ShotHop $version") {

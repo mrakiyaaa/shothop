@@ -68,7 +68,7 @@ Device tests: NOT RUNNING. On 2026-12-12 `adb devices -l` listed no phone and Wi
 - Phase 9: run a 100-shot session on a real phone: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-device.ps1 -Iterations 100 -Release`.
 - Phase 9: under a Windows account whose name has spaces or non-English letters (for example "Jörg Müller"), install ShotHop and copy a screenshot (automated tests cover the folders and adb's install path, not a real account or `adb pull` to such a path).
 - Phase 9: on Windows 10, run the main flows (install, connect, copy, tray, update banner); only Windows 11 was tested.
-- Phase 11: build the **Send to ShotHop** shortcut on the iPhone 14 Pro from `docs/iphone-shortcut.md`, share it with **Copy iCloud Link**, paste the link into `iphoneShortcutUrl` in `app/src/config/iphone.ts`, and check QR 1 in ShotHop's iPhone panel installs it. Until then the panel shows "Shortcut link not set yet".
+- Phase 11: build the **Send to ShotHop** shortcut on the iPhone 14 Pro by following the setup guide (QR 1 in ShotHop's iPhone panel opens it), and check it works end to end. There is no shared iCloud link on purpose (`docs/DECISIONS.md`, 2026-12-16).
 - Phase 11: turn on Receive from iPhone; when Windows Firewall asks, allow ShotHop on **Private networks** (and check nothing is allowed on Public).
 - Phase 11: run the shortcut once and scan the pairing code; allow the iPhone's **Local Network** prompt for Shortcuts. Check the pairing code hides in ShotHop after the first contact.
 - Phase 11: set **Settings > Accessibility > Touch > Back Tap > Double Tap > Send to ShotHop** and check a double tap sends the screenshot (status card shows "Last received ... from <phone name>").

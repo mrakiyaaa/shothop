@@ -1,6 +1,6 @@
 # The "Send to ShotHop" shortcut
 
-This is the recipe for the Apple Shortcut that sends iPhone screenshots to ShotHop over the local Wi-Fi. You build it **once** on an iPhone, then share it as an iCloud link. Everyone else installs it from that link (QR 1 in ShotHop's iPhone setup) and pairs it with their PC by scanning QR 2.
+This is the recipe for the Apple Shortcut that sends iPhone screenshots to ShotHop over the local Wi-Fi. You build it **once** on your iPhone by following the steps below (QR 1 in ShotHop's iPhone setup opens the same steps as an interactive guide), then pair it with your PC by scanning QR 2.
 
 What the shortcut does:
 
@@ -9,7 +9,7 @@ What the shortcut does:
 3. Converts the image to PNG and sends it to ShotHop with the pairing token.
 4. Shows "Sent to ShotHop", or what went wrong. If ShotHop says `pair_again`, it deletes the saved pairing so the next run scans QR 2 again.
 
-The shortcut itself holds **no secrets**: the token is only in the `config.json` on each iPhone. That's what makes it safe to share the shortcut's link.
+The shortcut itself holds **no secrets**: the token is only in the `config.json` on each iPhone. That's what makes it safe to share the shortcut itself.
 
 The interactive version of these steps, with pictures, is at [shothop.lakshitha.me/iphone-setup](https://shothop.lakshitha.me/iphone-setup).
 
@@ -138,7 +138,9 @@ If nothing arrives on the PC, check these.
 
 <!-- iphone-setup:end -->
 
-## Share it as an iCloud link
+## Optional: share it as an iCloud link
+
+ShotHop ships without a shortcut link on purpose: everyone builds the shortcut from the guide (see `docs/DECISIONS.md`). If you ever want one-tap install instead, share the shortcut and set the link:
 
 1. In the Shortcuts app, long-press **Send to ShotHop** > **Share** > **Copy iCloud Link**. (If it asks, the shortcut shares without your files: `config.json` and its token stay on your iPhone.)
 2. On the PC, paste the link into `app/src/config/iphone.ts`:
@@ -147,7 +149,7 @@ If nothing arrives on the PC, check these.
    export const iphoneShortcutUrl = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef";
    ```
 
-3. Run the tests (`pnpm test`) and build. ShotHop's iPhone setup now shows the link as QR 1 instead of "Shortcut link not set yet".
+3. Run the tests (`pnpm test`) and build. ShotHop's iPhone setup now shows the link as QR 1 (to install the shortcut) with a small "Setup guide" link next to it.
 4. If you change the shortcut later, share it again: a new iCloud link is made each time. Update `iphoneShortcutUrl` and release.
 
 ## What ShotHop expects (for checking the shortcut)
