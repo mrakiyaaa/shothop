@@ -486,7 +486,7 @@ Before starting: sync as in B4 (`develop` must contain `master`). Merge the PR w
 
 **Pairing and setup UI**
 - An "iPhone" setup panel, reachable from the main window and as the wizard's third choice next to USB and Wi-Fi.
-- QR 1: the shortcut's iCloud link from the config value `iphoneShortcutUrl`; when it's empty, "Shortcut link not set yet" and the recipe link instead.
+- QR 1: the shortcut's iCloud link from the config value `iphoneShortcutUrl`; when it's empty (the shipped state: everyone builds the shortcut), a QR code of the setup guide and an "Open the setup guide" button instead.
 - QR 2: the pairing payload `{"v":1,"name":"<PC name>","h":"<hostname>.local","ip":["192.168.x.x"],"p":47800,"t":"<token>"}`.
 - Steps: scan QR 1, scan QR 2 when the shortcut asks, turn on Back Tap (Settings > Accessibility > Touch > Back Tap > Double Tap > Send to ShotHop).
 - The status card shows the iPhone state: off, waiting, "last received <time> from <phone name>".

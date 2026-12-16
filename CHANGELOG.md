@@ -2,6 +2,14 @@
 
 Notable changes to ShotHop. Versions follow [semantic versioning](https://semver.org/). The [Releases page](https://github.com/mrakiyaaa/shothop/releases) has the downloads and the full list of commits.
 
+## Unreleased
+
+### Changed
+- The iPhone panel treats building the shortcut from the setup guide as the normal way: step 1 is "Build the shortcut" with a QR code of the guide, and the website's Setup guide says the same. There is no "Shortcut link not set yet" message any more.
+
+### Internal
+- A release tag that isn't annotated now fails the release workflow (and `package-release.ps1`) at once with "Use an annotated tag: git tag -a vX.Y.Z -m '...'".
+
 ## 1.1.1
 
 ### New

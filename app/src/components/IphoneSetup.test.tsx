@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 describe("IphoneSetup", () => {
-  it("ships without a shortcut link until the human sets one", () => {
+  it("ships without a shortcut link: building it from the setup guide is the normal way", () => {
     expect(iphoneShortcutUrl).toBe("");
   });
 
@@ -73,9 +73,11 @@ describe("IphoneSetup", () => {
   it("without iphoneShortcutUrl: shows a QR of the setup guide and opens it", async () => {
     answer({ qr_code_svg: '<svg data-qr="guide"></svg>' });
     setup(listening());
-    const missing = screen.getByTestId("shortcut-missing");
-    expect(missing).toHaveTextContent("Shortcut link not set yet.");
-    expect(missing).toHaveTextContent("Scan with your iPhone camera to open the setup guide");
+    const guide = screen.getByTestId("shortcut-guide");
+    expect(guide).toHaveTextContent("You build the shortcut once on your iPhone");
+    expect(guide).toHaveTextContent("Scan with your iPhone camera to open the setup guide");
+    expect(screen.getByRole("heading", { name: "1. Build the shortcut" })).toBeInTheDocument();
+    expect(screen.queryByText(/not set yet|coming soon/i)).not.toBeInTheDocument();
     const qr = await screen.findByTestId("guide-qr");
     expect(invoke).toHaveBeenCalledWith("qr_code_svg", { text: iphoneSetupUrl });
     expect(invoke).not.toHaveBeenCalledWith("qr_code_svg", { text: "" });
@@ -100,10 +102,11 @@ describe("IphoneSetup", () => {
     setup(listening(), true, LINK);
     const qr = await screen.findByTestId("shortcut-qr");
     expect(invoke).toHaveBeenCalledWith("qr_code_svg", { text: LINK });
+    expect(screen.getByRole("heading", { name: "1. Install the shortcut" })).toBeInTheDocument();
     expect(qr.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(qr.getAttribute("src")).toContain(encodeURIComponent('data-qr="shortcut"'));
     expect(screen.getByText(LINK)).toBeInTheDocument();
-    expect(screen.queryByTestId("shortcut-missing")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("shortcut-guide")).not.toBeInTheDocument();
     expect(screen.queryByTestId("guide-qr")).not.toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("qr_code_svg", { text: iphoneSetupUrl });
     fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));

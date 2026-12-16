@@ -321,7 +321,7 @@ describe("SetupWizard: iPhone", () => {
     click("Get started");
     click(/^iPhone/);
     rerender({ iphone: listening(), iphoneEnabled: true });
-    expect(screen.getByText("Shortcut link not set yet.")).toBeInTheDocument();
+    expect(screen.getByTestId("shortcut-guide")).toHaveTextContent("You build the shortcut once");
     expect(screen.getByText(/Back Tap/)).toBeInTheDocument();
     click("Next");
     expect(step()).toBe("test");

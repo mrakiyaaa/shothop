@@ -67,7 +67,7 @@ Where a row says "Win 10, Win 11", the automated part ran on Win 11 only; Win 10
 | FR-24 | Pushed screenshot goes through the pipeline: clipboard, history, save folder, paused, corrupt image; Android and iPhone at the same time | Sim | Automated | `a_pushed_screenshot_*` (pipeline), `tests/iphone.rs` |
 | FR-24 | Real PNG over HTTP to the real clipboard (1179 x 2556), latency | Sim (shothop-dev) | Automated (local) | `scripts/e2e-iphone-sim.ps1` |
 | FR-24 | Real iPhone: shortcut, Back Tap, Local Network permission, Windows Firewall prompt, paste into Excel | iPhone 14 Pro | Needs a human | PROGRESS "Phase 11" items |
-| FR-25 | Pairing QR payload, QR shown/hidden after first contact, reset pairing, status states, shortcut link set or missing, wizard iPhone path | Sim | Automated | `IphoneSetup.test.tsx`, `ResetIphonePairing.test.tsx`, `iphone.test.ts`, `SettingsScreen.test.tsx`, `SetupWizard.test.tsx`, `wizard.test.ts`, `App.test.tsx`, `pairing_*` Rust tests |
+| FR-25 | Pairing QR payload, QR shown/hidden after first contact, reset pairing, status states, QR 1 with and without a shortcut link (guide QR is the normal state), wizard iPhone path | Sim | Automated | `IphoneSetup.test.tsx`, `ResetIphonePairing.test.tsx`, `iphone.test.ts`, `SettingsScreen.test.tsx`, `SetupWizard.test.tsx`, `wizard.test.ts`, `App.test.tsx`, `pairing_*` Rust tests |
 
 ## Non-functional requirements
 
