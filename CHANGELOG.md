@@ -2,9 +2,27 @@
 
 Notable changes to ShotHop. Versions follow [semantic versioning](https://semver.org/). The [Releases page](https://github.com/mrakiyaaa/shothop/releases) has the downloads and the full list of commits.
 
+## 1.1.0
+
+### New
+
+- Receive screenshots from an iPhone: an Apple Shortcut sends each screenshot to ShotHop over the local Wi-Fi, by double-tapping the back of the phone (Back Tap) or from the Share sheet. They go to the clipboard, history and saved copies just like Android screenshots, and Android and iPhone work at the same time.
+- iPhone setup in the app and the first-run wizard: scan one QR code to get the shortcut and another to pair. **Reset iPhone pairing** in Settings disconnects all paired iPhones.
+- Setup steps for building the shortcut: [docs/iphone-shortcut.md](docs/iphone-shortcut.md).
+
+### Changed
+
+- The website's Download button now downloads the installer directly, and a portable zip link sits underneath it.
+
+### Known limits
+
+- iPhone and laptop must be on the same Wi-Fi. Office networks that block device-to-device traffic need the phone's hotspot instead.
+- Windows Firewall asks once to allow ShotHop on private networks; on company laptops this may need admin rights.
+- iPhone sending is off by default. Turn it on in Settings > Receive from iPhone.
+
 ## 1.0.0
 
-First stable release candidate.
+First stable release.
 
 ### Features
 
