@@ -435,6 +435,46 @@ mod iphone {
         assert!(rig.receiver.status().last_contact.is_none());
     }
 
+    /// Regression: a refusal is sent before the body is read. When the body
+    /// arrived after the server had closed, the close became a reset that
+    /// wiped the 401 from the phone's buffer (flaky "no answer").
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusal_survives_a_body_that_arrives_after_the_answer() {
+        let rig = Rig::new().await;
+        let port = rig.port;
+        let body = tagged_png(4, 4, 1);
+        let raw = tokio::task::spawn_blocking(move || {
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let head = format!(
+                "POST /v1/screenshots HTTP/1.1
+Host: 127.0.0.1:{port}
+Authorization: Bearer x
+Content-Type: image/png
+Content-Length: {}
+
+",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            // The server answers 401 on the headers alone...
+            std::thread::sleep(Duration::from_millis(300));
+            // ...then the body arrives, and only then does the phone read.
+            let _ = stream.write_all(&body);
+            std::thread::sleep(Duration::from_millis(300));
+            let mut raw = Vec::new();
+            let _ = stream.read_to_end(&mut raw);
+            raw
+        })
+        .await
+        .unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.starts_with("HTTP/1.1 401"), "answer lost: {text:?}");
+        assert!(text.contains("pair_again"), "{text}");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn paused_copying_tells_the_phone() {
         let rig = Rig::new().await;

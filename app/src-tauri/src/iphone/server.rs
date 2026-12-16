@@ -38,6 +38,10 @@ pub const MAX_CONNECTIONS: usize = 4;
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Time allowed for a whole connection (a 25 MB upload on slow Wi-Fi).
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(120);
+/// After answering, how long the server keeps reading (and dropping) what the
+/// phone still sends, so closing doesn't reset the connection and lose the
+/// answer (a refusal is sent before the body is read).
+pub const LINGER_TIME: Duration = Duration::from_secs(2);
 /// Header that carries the phone's name (Shortcuts' Device Details > Device Name).
 pub const DEVICE_HEADER: &str = "x-shothop-device";
 
@@ -395,9 +399,12 @@ pub async fn serve<D: Deliver>(
                         .timer(TokioTimer::new())
                         .header_read_timeout(HEADER_TIMEOUT)
                         .keep_alive(false)
-                        .serve_connection(TokioIo::new(stream), service);
-                    if tokio::time::timeout(CONNECTION_TIMEOUT, conn).await.is_err() {
-                        log::warn!("an iPhone upload took too long and was stopped");
+                        .serve_connection(TokioIo::new(stream), service)
+                        .without_shutdown();
+                    match tokio::time::timeout(CONNECTION_TIMEOUT, conn).await {
+                        Ok(Ok(parts)) => linger_close(parts.io.into_inner()).await,
+                        Ok(Err(_)) => {}
+                        Err(_) => log::warn!("an iPhone upload took too long and was stopped"),
                     }
                 });
             }
@@ -406,6 +413,29 @@ pub async fn serve<D: Deliver>(
     drop(listener);
     connections.abort_all();
     while connections.join_next().await.is_some() {}
+}
+
+/// Closes a connection without losing the answer: sends FIN, then reads and
+/// drops what the peer still sends (at most [`MAX_BODY_BYTES`], for at most
+/// [`LINGER_TIME`]). Closing a socket with unread data makes Windows (and
+/// Linux) send a reset, and a reset can wipe the answer from the phone's
+/// buffer before the shortcut reads it. Nothing read here is kept.
+async fn linger_close(mut stream: tokio::net::TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if stream.shutdown().await.is_err() {
+        return;
+    }
+    let drain = async {
+        let mut buf = [0u8; 8192];
+        let mut left = MAX_BODY_BYTES;
+        while left > 0 {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => left = left.saturating_sub(n),
+            }
+        }
+    };
+    let _ = tokio::time::timeout(LINGER_TIME, drain).await;
 }
 
 #[cfg(test)]
