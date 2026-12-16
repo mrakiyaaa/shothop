@@ -499,7 +499,7 @@ export function qrCodeSvg(text: string): Promise<string> {
   return invoke<string>("qr_code_svg", { text });
 }
 
-/** Opens the shortcut recipe (docs/iphone-shortcut.md) in the browser. */
+/** Opens the iPhone setup guide (`iphoneSetupUrl`) in the browser. */
 export function openIphoneGuide(): Promise<void> {
   return invoke<void>("open_iphone_guide");
 }

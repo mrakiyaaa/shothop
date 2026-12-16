@@ -68,7 +68,7 @@
 <details>
 <summary><b>iPhone</b></summary>
 
-1. In ShotHop, turn on **Receive from iPhone** and scan the first QR code to get the shortcut. (Building it yourself? See [docs/iphone-shortcut.md](docs/iphone-shortcut.md).)
+1. In ShotHop, turn on **Receive from iPhone** and scan the first QR code to get the shortcut. No link yet? Follow the step-by-step [iPhone setup guide](https://shothop.lakshitha.me/iphone-setup) (also in [docs/iphone-shortcut.md](docs/iphone-shortcut.md)).
 2. Scan the second QR code to pair.
 3. In iPhone **Settings > Accessibility > Touch > Back Tap > Double Tap**, pick **Send to ShotHop**.
 
