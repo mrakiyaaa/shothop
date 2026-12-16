@@ -2,6 +2,16 @@
 
 Notable changes to ShotHop. Versions follow [semantic versioning](https://semver.org/). The [Releases page](https://github.com/mrakiyaaa/shothop/releases) has the downloads and the full list of commits.
 
+## 1.1.1
+
+### New
+
+- Interactive iPhone setup guide at [shothop.lakshitha.me/iphone-setup](https://shothop.lakshitha.me/iphone-setup): seven steps, each with a picture of the iPhone screen. The app's iPhone panel opens it and shows a QR code to open it on the phone.
+
+### Fixed
+
+- An iPhone could miss ShotHop's answer (for example "pair again") when ShotHop refused an upload before the image had fully arrived.
+
 ## 1.1.0
 
 ### New
